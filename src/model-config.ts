@@ -5,7 +5,7 @@ import { modelChoicesView, modelPickerView, modelSettingsView, presetGroupsView,
 import { applyScheme, captureScheme, deriveGroups, effectiveGroups, exclusiveOff, newGroupId, UNGROUPED_ID } from './preset-groups.js';
 import { currentPreferences, savePresetLayout } from './settings.js';
 import { importModelPreset, MAX_PRESET_BYTES, MAX_PRESET_ENTRIES } from './preset-import.js';
-import { deleteWorldbook, importWorldbook, listWorldbooks, onWorldbooksChanged, readWorldbook, updateWorldbookEntryContent, type WorldbookSourceKind } from './worldbook-source.js';
+import { deleteWorldbook, importWorldbook, listWorldbooks, onWorldbooksChanged, readWorldbook, updateWorldbookEntryContent, type WorldbookSourceEntry, type WorldbookSourceKind } from './worldbook-source.js';
 import { listTavernWorldbooks, tavernWorldbooksAvailable, type TavernWorldbookInfo } from './tavern-worldbook.js';
 import { onAnchorsChanged } from './anchor-store.js';
 import { onSharedOutfitsChanged } from './shared-outfit-store.js';
@@ -58,6 +58,8 @@ export class ModelConfig {
   private worldbookError = false;
   private worldbookDrafts = new Map<string, WorldbookContentDraft>();
   private restoringWorldbookFocus = false;
+  private worldbookFilter = '';
+  private worldbookFilterConstant = false;
   /** Every edit saves itself shortly after the player stops; there is no separate save button. */
   private saveTimer = 0;
   private autoError = '';
@@ -338,7 +340,7 @@ export class ModelConfig {
 
   private worldbookState(): NonNullable<ModelViewState['worldbook']> {
     const draft = this.worldbookDrafts.get(JSON.stringify([this.worldbook.book, this.worldbook.previewId]));
-    return { ...this.worldbook, editor: draft };
+    return { ...this.worldbook, editor: draft, filter: this.worldbookFilter, filterConstant: this.worldbookFilterConstant };
   }
 
   private editWorldbookContent(input: HTMLTextAreaElement): void {
@@ -624,6 +626,8 @@ export class ModelConfig {
     if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement || input instanceof HTMLSelectElement) || !this.settings) return;
     const settings = this.settings;
     if (input.hasAttribute('data-model-search')) { this.renderModelChoices(); return; }
+    if (input.hasAttribute('data-worldbook-filter')) { this.worldbookFilter = input.value; return; }
+    if (input instanceof HTMLInputElement && input.hasAttribute('data-worldbook-filter-constant')) { this.worldbookFilterConstant = input.checked; return; }
     if (input instanceof HTMLTextAreaElement && input.hasAttribute('data-worldbook-content')) {
       this.editWorldbookContent(input); return;
     }
@@ -770,7 +774,12 @@ export class ModelConfig {
         this.schemeId = ''; this.renderConsole(); this.changed(0);
       }
       else if (action === 'select-worldbook' || action === 'clear-worldbook') {
-        this.setBookSelection(this.worldbook.book, action === 'clear-worldbook' ? [] : this.worldbook.entries.filter(entry => entry.enabled && entry.activation && entry.content.trim()).map(entry => entry.id), this.worldbook.bookSource);
+        const tavern = this.worldbook.bookSource === 'tavern';
+        this.setBookSelection(this.worldbook.book, action === 'clear-worldbook' ? [] : this.worldbook.entries
+          .filter(entry => entry.enabled && entry.activation && entry.content.trim() && !(tavern && entry.activation.constant)).map(entry => entry.id), this.worldbook.bookSource);
+      } else if (action === 'select-worldbook-constant') this.selectWorldbookConstant();
+      else if (action === 'check-worldbook-filter' || action === 'add-worldbook-filter' || action === 'uncheck-worldbook-filter') {
+        this.quickSelectWorldbook(action);
       } else if (action === 'preset-page-previous' || action === 'preset-page-next') {
         this.presetPage += action === 'preset-page-next' ? 1 : -1;
         this.renderPresetIndex();
@@ -809,6 +818,42 @@ export class ModelConfig {
         this.renderPreset(action === 'remove-entry' ? this.selectedKey : key); this.changed(); this.loadSelectedSource();
       }
     } catch (error) { this.message((error as Error).message, true); }
+  }
+
+  /** Entries whose name contains any comma/space separated term from the quick box. */
+  private worldbookMatches(): WorldbookSourceEntry[] {
+    const terms = this.worldbookFilter.split(/[,，、\s]+/).map(term => term.trim().toLowerCase()).filter(Boolean);
+    if (!terms.length) return [];
+    const tavern = (this.worldbook.bookSource ?? 'uploads') === 'tavern';
+    return this.worldbook.entries.filter(entry => entry.enabled && entry.activation && entry.content.trim()
+      && terms.some(term => entry.name.toLowerCase().includes(term))
+      && (this.worldbookFilterConstant || !tavern || !entry.activation.constant));
+  }
+
+  private quickSelectWorldbook(action: string): void {
+    if (!this.settings || this.worldbook.busy) return;
+    const terms = this.worldbookFilter.split(/[,，、\s]+/).map(term => term.trim()).filter(Boolean);
+    if (!terms.length) { this.worldbookMessage('先在框里填几个字，比如“角色”“开场”。', true); return; }
+    const matches = this.worldbookMatches().map(entry => entry.id);
+    const current = this.settings.worldbooks.find(book => book.name === this.worldbook.book
+      && (book.source ?? 'uploads') === (this.worldbook.bookSource ?? 'uploads'))?.entries ?? [];
+    const next = action === 'uncheck-worldbook-filter'
+      ? current.filter(id => !matches.includes(id))
+      : action === 'add-worldbook-filter' ? [...new Set([...current, ...matches])] : matches;
+    this.setBookSelection(this.worldbook.book, next, this.worldbook.bookSource);
+    const label = terms.join('、');
+    this.worldbookMessage(action === 'uncheck-worldbook-filter'
+      ? `从挂载里取消了 ${current.length - next.length} 条名称含“${label}”的条目。`
+      : `现在勾着 ${next.length} 条，其中名称含“${label}”的 ${matches.length} 条。`);
+  }
+
+  private selectWorldbookConstant(): void {
+    if (!this.settings || this.worldbook.busy) return;
+    const constants = this.worldbook.entries.filter(entry => entry.enabled && entry.activation?.constant && entry.content.trim()).map(entry => entry.id);
+    const current = this.settings.worldbooks.find(book => book.name === this.worldbook.book
+      && (book.source ?? 'uploads') === (this.worldbook.bookSource ?? 'uploads'))?.entries ?? [];
+    this.setBookSelection(this.worldbook.book, [...new Set([...current, ...constants])], this.worldbook.bookSource);
+    this.worldbookMessage(`把 ${constants.length} 条蓝灯常开条目也勾上了。`);
   }
 
   private setBookSelection(name: string, entries: string[], source: WorldbookSourceKind = 'uploads'): void {
@@ -890,9 +935,13 @@ export class ModelConfig {
         if (draft && !draft.saving && draft.content === draft.savedContent) this.worldbookDrafts.delete(key);
       }
       if (attach && !settings.worldbooks.some(book => book.name === name && (book.source ?? 'uploads') === source && book.entries.length)) {
-        const ids = entries.filter(entry => entry.enabled && entry.activation && entry.content.trim()).map(entry => entry.id);
-        if (!ids.length) throw new Error(entries.some(entry => !entry.activation)
-          ? '这本书缺了激活规则，找回原文件再导一遍试试。' : '这本书里头是空的，找不到能挂的条目。');
+        // Tavern books: blue-light entries are opt-in, so attaching starts with the keyword ones.
+        const usable = entries.filter(entry => entry.enabled && entry.activation && entry.content.trim());
+        const ids = usable.filter(entry => !(source === 'tavern' && entry.activation!.constant)).map(entry => entry.id);
+        if (!ids.length) throw new Error(usable.length
+          ? '这本书里全是蓝灯常开条目，默认不自动勾；在下面列表里自己挑几条，或者点“连蓝灯一起 / 勾上全部常开”。'
+          : entries.some(entry => !entry.activation)
+            ? '这本书缺了激活规则，找回原文件再导一遍试试。' : '这本书里头是空的，找不到能挂的条目。');
         this.setBookSelection(name, ids, source);
       }
     } catch (error) {

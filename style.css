@@ -2009,3 +2009,9 @@ input[type="checkbox"] { flex: 0 0 auto; width: 18px; height: 18px; accent-color
 .worldbook-picker-title > small { margin-left: 6px; font-weight: 400; font-size: 11px; opacity: .75; }
 .worldbook-binding { display: block; font-size: 11px; opacity: .8; }
 .worldbook-from-tavern { margin-right: 5px; padding: 0 5px; border: 1px solid var(--section-accent); border-radius: 999px; font-size: 10px; color: var(--section-accent); }
+
+/* Quick name matching for Tavern world book mounts */
+.worldbook-quick { display: grid; gap: 8px; margin: 4px 0 14px; padding: 12px; border: 1px dashed var(--border); border-radius: 4px; }
+.worldbook-quick > .config-field { margin: 0; }
+.worldbook-quick-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.worldbook-quick .config-status { margin: 0; }

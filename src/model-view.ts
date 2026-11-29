@@ -26,6 +26,10 @@ export interface ModelViewState {
     tavernError?: string;
     /** Which side the open book comes from. */
     bookSource?: 'uploads' | 'tavern';
+    /** Text the player typed into the quick selection box. */
+    filter?: string;
+    /** Whether quick matching also picks constant (blue light) entries. */
+    filterConstant?: boolean;
     book: string;
     entries: WorldbookSourceEntry[];
     loading: boolean;
@@ -136,7 +140,17 @@ export function worldbookSettingsView(settings: ModelSettings, state: ModelViewS
     <p class="config-status">一共挂着 ${count} 条（来自 ${attached.length} 本书）。蓝灯每次必带，绿灯只有这一楼正文扫到关键词才亮。</p>
     ${manage ? '' : '<button type="button" class="text-button model-feature-link" data-page="features" data-feature-tab="worldbook">上传与管理世界书 →</button>'}
     ${state?.error ? `<p class="config-status is-error" role="status">${escape(state.error)}</p>` : ''}
-    ${book ? `<div class="worldbook-toolbar"><span>${escape(book)}</span><button type="button" class="text-button" data-model-action="select-worldbook"${unavailable || !entries.some(entry => entry.enabled && entry.activation && entry.content.trim()) ? ' disabled' : ''}>全选可用</button><button type="button" class="text-button" data-model-action="clear-worldbook"${unavailable || !selected.length ? ' disabled' : ''}>清空挂载</button>${manage && source === 'uploads' ? `<button type="button" class="text-button worldbook-danger" data-model-action="delete-worldbook"${unavailable || !state?.names.includes(book) ? ' disabled' : ''}>删除世界书</button>` : ''}</div>
+    ${book ? `<div class="worldbook-toolbar"><span>${escape(book)}</span><button type="button" class="text-button" data-model-action="select-worldbook"${unavailable || !entries.some(entry => entry.enabled && entry.activation && entry.content.trim() && !(source === 'tavern' && entry.activation.constant)) ? ' disabled' : ''}>${source === 'tavern' ? '全选非常开' : '全选可用'}</button>${source === 'tavern' ? `<button type="button" class="text-button" data-model-action="select-worldbook-constant" title="把这本书里所有蓝灯（常开）条目都勾上"${unavailable || !entries.some(entry => entry.enabled && entry.activation?.constant && entry.content.trim()) ? ' disabled' : ''}>勾上全部常开</button>` : ''}<button type="button" class="text-button" data-model-action="clear-worldbook"${unavailable || !selected.length ? ' disabled' : ''}>清空挂载</button>${manage && source === 'uploads' ? `<button type="button" class="text-button worldbook-danger" data-model-action="delete-worldbook"${unavailable || !state?.names.includes(book) ? ' disabled' : ''}>删除世界书</button>` : ''}</div>
+    ${source === 'tavern' ? `<div class="worldbook-quick">
+      <label class="config-field"><span>按条目名快速勾选</span><input type="text" data-worldbook-filter value="${escape(state?.filter ?? '')}" placeholder="填名字里的字，多个用、或空格隔开，例如：角色 锚点 开场" maxlength="128" autocomplete="off"${unavailable ? ' disabled' : ''}></label>
+      <div class="worldbook-quick-actions">
+        <button type="button" class="text-button" data-model-action="check-worldbook-filter"${unavailable ? ' disabled' : ''}>只勾匹配</button>
+        <button type="button" class="text-button" data-model-action="add-worldbook-filter"${unavailable ? ' disabled' : ''}>补勾匹配</button>
+        <button type="button" class="text-button" data-model-action="uncheck-worldbook-filter"${unavailable ? ' disabled' : ''}>取消匹配</button>
+        <label class="prompt-enable"><input type="checkbox" data-worldbook-filter-constant${state?.filterConstant ? ' checked' : ''}${unavailable ? ' disabled' : ''}>连蓝灯一起</label>
+      </div>
+      <p class="config-status">酒馆书的蓝灯（常开）条目默认不勾；要带上就勾「连蓝灯一起」，或者点上面的“勾上全部常开”。</p>
+    </div>` : ''}
     <div class="worldbook-entry-list" aria-label="世界书条目">
       ${entries.map(entry => {
         const checked = selected.includes(entry.id);
