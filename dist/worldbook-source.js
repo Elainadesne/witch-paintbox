@@ -1,3 +1,4 @@
+import { readTavernWorldbook } from './tavern-worldbook.js';
 import { getHostStore, readHostJson, withHostLock, writeHostJson } from './host-storage.js';
 const databaseName = 'witch-paintbox-worldbooks';
 const storeName = 'books';
@@ -351,8 +352,11 @@ export async function listWorldbooks(signal) {
     signal?.throwIfAborted();
     return keys.map(bookName).sort((a, b) => a.localeCompare(b));
 }
-export async function readWorldbook(name, signal) {
+export async function readWorldbook(name, signal, source = 'uploads') {
     signal?.throwIfAborted();
+    // Tavern books are read through the host API every time; nothing is copied into the library.
+    if (source === 'tavern')
+        return readTavernWorldbook(name, signal ?? new AbortController().signal);
     const key = bookName(name);
     if (getHostStore())
         return withHostLock(hostLock, async () => {

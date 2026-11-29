@@ -208,6 +208,8 @@ export function checkWorldbookLinks(attachments: WorldbookAttachments, books: St
   const available = new Map(books.map(book => [book.name, new Set(book.entries.map(entry => entry.id))]));
   for (const provider of IMAGE_PROVIDERS) {
     for (const selected of attachments[provider]) {
+      // Tavern books live outside the package and are read from that Tavern at send time.
+      if (selected.source === 'tavern') continue;
       const entries = available.get(selected.name);
       if (!entries || selected.entries.some(id => !entries.has(id))) {
         throw new Error(`${providerName(provider)} 这边挂载的“${selected.name}”在书库里找不齐书或条目，没法完整搬过来。`);

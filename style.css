@@ -2003,3 +2003,9 @@ input[type="checkbox"] { flex: 0 0 auto; width: 18px; height: 18px; accent-color
 .anchor-outfit-image > .config-field { flex: 1 1 220px; }
 .anchor-outfit-thumb { width: 72px; height: 96px; object-fit: cover; border: 1px solid var(--border); border-radius: 3px; }
 .reference-toggle { margin-top: 14px; }
+
+/* Tavern world books in the mount picker */
+.worldbook-picker-title { margin: 14px 0 6px; font-size: 13px; font-weight: 600; color: var(--accent); }
+.worldbook-picker-title > small { margin-left: 6px; font-weight: 400; font-size: 11px; opacity: .75; }
+.worldbook-binding { display: block; font-size: 11px; opacity: .8; }
+.worldbook-from-tavern { margin-right: 5px; padding: 0 5px; border: 1px solid var(--section-accent); border-radius: 999px; font-size: 10px; color: var(--section-accent); }

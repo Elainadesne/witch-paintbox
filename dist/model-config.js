@@ -6,6 +6,7 @@ import { applyScheme, captureScheme, deriveGroups, effectiveGroups, exclusiveOff
 import { currentPreferences, savePresetLayout } from './settings.js';
 import { importModelPreset, MAX_PRESET_BYTES, MAX_PRESET_ENTRIES } from './preset-import.js';
 import { deleteWorldbook, importWorldbook, listWorldbooks, onWorldbooksChanged, readWorldbook, updateWorldbookEntryContent } from './worldbook-source.js';
+import { listTavernWorldbooks, tavernWorldbooksAvailable } from './tavern-worldbook.js';
 import { onAnchorsChanged } from './anchor-store.js';
 import { onSharedOutfitsChanged } from './shared-outfit-store.js';
 import { getContextFilterStatus, onContextFilterStatusChanged } from './context-filter.js';
@@ -43,7 +44,8 @@ export class ModelConfig {
     schemeId = '';
     schemeName = '';
     get consoleWorldbook() { return this.page === 'model' && this.layout === 'groups' && this.groupTab === WORLDBOOK_TAB; }
-    worldbook = { names: [], book: '', entries: [], loading: false, error: '' };
+    worldbook = { names: [], tavern: [], tavernAvailable: false,
+        book: '', bookSource: 'uploads', entries: [], loading: false, error: '' };
     booksLoaded = false;
     worldbookNotice = '';
     worldbookError = false;
@@ -135,7 +137,7 @@ export class ModelConfig {
         this.presetPage = 0;
         this.preview = undefined;
         if (scope !== 'presets') {
-            this.worldbook = { names: [], book: '', entries: [], loading: false, error: '', busy: this.worldbook.busy };
+            this.worldbook = { names: [], tavern: [], tavernAvailable: tavernWorldbooksAvailable(), book: '', bookSource: 'uploads', entries: [], loading: false, error: '', busy: this.worldbook.busy };
             this.booksLoaded = false;
             this.worldbookNotice = '';
             this.worldbookError = false;
@@ -744,15 +746,16 @@ export class ModelConfig {
         if (input instanceof HTMLInputElement && input.hasAttribute('data-worldbook-entry')) {
             this.flushWorldbookEdits();
             const name = input.dataset.worldbookName ?? this.worldbook.book;
+            const source = input.dataset.worldbookSource ?? this.worldbook.bookSource ?? 'uploads';
             const id = input.dataset.worldbookEntry;
-            if (this.worldbook.busy || name !== this.worldbook.book || (input.checked && !this.worldbook.entries.some(entry => entry.id === id && entry.enabled && entry.activation && entry.content.trim())))
+            if (this.worldbook.busy || name !== this.worldbook.book || source !== (this.worldbook.bookSource ?? 'uploads') || (input.checked && !this.worldbook.entries.some(entry => entry.id === id && entry.enabled && entry.activation && entry.content.trim())))
                 return;
-            const selected = new Set(settings.worldbooks.find(book => book.name === name)?.entries ?? []);
+            const selected = new Set(settings.worldbooks.find(book => book.name === name && (book.source ?? 'uploads') === source)?.entries ?? []);
             if (input.checked)
                 selected.add(id);
             else
                 selected.delete(id);
-            this.setBookSelection(name, [...selected]);
+            this.setBookSelection(name, [...selected], source);
             return;
         }
         if (input.hasAttribute('data-scheme-name')) {
@@ -912,10 +915,10 @@ export class ModelConfig {
                 this.renderSources();
             }
             else if (action === 'choose-worldbook' || action === 'attach-worldbook') {
-                this.chooseWorldbook(button.dataset.bookName ?? '', action === 'attach-worldbook');
+                this.chooseWorldbook(button.dataset.bookName ?? '', action === 'attach-worldbook', button.dataset.bookSource ?? 'uploads');
             }
             else if (action === 'detach-worldbook')
-                this.detachWorldbook(button.dataset.bookName ?? '');
+                this.detachWorldbook(button.dataset.bookName ?? '', button.dataset.bookSource ?? 'uploads');
             else if (action === 'delete-worldbook')
                 void this.removeWorldbook();
             else if (action === 'preview-worldbook-entry') {
@@ -983,7 +986,7 @@ export class ModelConfig {
                 this.changed(0);
             }
             else if (action === 'select-worldbook' || action === 'clear-worldbook') {
-                this.setBookSelection(this.worldbook.book, action === 'clear-worldbook' ? [] : this.worldbook.entries.filter(entry => entry.enabled && entry.activation && entry.content.trim()).map(entry => entry.id));
+                this.setBookSelection(this.worldbook.book, action === 'clear-worldbook' ? [] : this.worldbook.entries.filter(entry => entry.enabled && entry.activation && entry.content.trim()).map(entry => entry.id), this.worldbook.bookSource);
             }
             else if (action === 'preset-page-previous' || action === 'preset-page-next') {
                 this.presetPage += action === 'preset-page-next' ? 1 : -1;
@@ -1050,10 +1053,10 @@ export class ModelConfig {
             this.message(error.message, true);
         }
     }
-    setBookSelection(name, entries) {
+    setBookSelection(name, entries, source = 'uploads') {
         if (!name || !this.settings)
             return;
-        const books = this.settings.worldbooks, index = books.findIndex(book => book.name === name);
+        const books = this.settings.worldbooks, index = books.findIndex(book => book.name === name && (book.source ?? 'uploads') === source);
         if (index >= 0) {
             if (entries.length)
                 books[index].entries = entries;
@@ -1061,34 +1064,42 @@ export class ModelConfig {
                 books.splice(index, 1);
         }
         else if (entries.length)
-            books.push({ name, entries });
+            books.push({ name, entries, ...(source === 'tavern' ? { source } : {}) });
         this.renderSources();
         this.changed(0);
         if (this.page === 'model')
             void this.refreshPreview();
     }
-    chooseWorldbook(name, attach) {
+    chooseWorldbook(name, attach, source = 'uploads') {
         if (!this.settings || this.worldbook.busy || !name || (attach && this.worldbook.loading))
             return;
-        const mounted = this.settings.worldbooks.some(book => book.name === name && book.entries.length);
-        if (!this.worldbook.names.includes(name) && !mounted)
+        const mounted = this.settings.worldbooks.some(book => book.name === name && (book.source ?? 'uploads') === source && book.entries.length);
+        const listed = source === 'tavern' ? (this.worldbook.tavern ?? []).some(book => book.name === name) : this.worldbook.names.includes(name);
+        if (!listed && !mounted)
             return;
+        // The picker keys books by name; the same name on both sides would be ambiguous.
+        if (attach && !mounted && this.settings.worldbooks.some(book => book.name === name && (book.source ?? 'uploads') !== source && book.entries.length)) {
+            throw new Error(`画匣书库和酒馆里都有叫“${name}”的书，先取消挂载同名的其它那本再挂。`);
+        }
         if (attach && !mounted && this.settings.worldbooks.length >= 100)
             throw new Error('一次最多挂 100 本世界书，实在挂不下啦。');
         this.worldbook.book = name;
+        this.worldbook.bookSource = source;
         this.worldbook.previewId = undefined;
         this.worldbook.pickerOpen = false;
         void this.refreshWorldbooks(false, attach && !mounted);
         this.container?.querySelector('[data-model-action="toggle-worldbook-picker"]')?.focus({ preventScroll: true });
     }
-    detachWorldbook(name) {
-        if (!this.settings || this.worldbook.busy || !this.settings.worldbooks.some(book => book.name === name))
+    detachWorldbook(name, source = 'uploads') {
+        if (!this.settings || this.worldbook.busy || !this.settings.worldbooks.some(book => book.name === name && (book.source ?? 'uploads') === source))
             return;
-        const current = this.worldbook.book === name;
+        const current = this.worldbook.book === name && (this.worldbook.bookSource ?? 'uploads') === source;
         if (current) {
             this.bookRequest?.abort();
             this.bookRequest = null;
-            this.worldbook.book = this.settings.worldbooks.find(book => book.name !== name && book.entries.length)?.name ?? '';
+            const next = this.settings.worldbooks.find(book => !(book.name === name && (book.source ?? 'uploads') === source) && book.entries.length);
+            this.worldbook.book = next?.name ?? '';
+            this.worldbook.bookSource = next?.source ?? 'uploads';
             this.worldbook.entries = [];
             this.worldbook.loading = false;
             this.worldbook.error = '';
@@ -1096,7 +1107,7 @@ export class ModelConfig {
             if (!this.worldbook.book)
                 this.worldbook.pickerOpen = true;
         }
-        this.setBookSelection(name, []);
+        this.setBookSelection(name, [], source);
         if (current && this.worldbook.book)
             void this.refreshWorldbooks(false);
         this.container?.querySelector('[data-model-action="toggle-worldbook-picker"]')?.focus({ preventScroll: true });
@@ -1122,10 +1133,29 @@ export class ModelConfig {
                 controller.signal.throwIfAborted();
                 this.worldbook.names = names;
                 this.booksLoaded = true;
+                if (tavernWorldbooksAvailable()) {
+                    try {
+                        this.worldbook.tavern = await listTavernWorldbooks(controller.signal);
+                        this.worldbook.tavernError = '';
+                    }
+                    catch (error) {
+                        if (controller.signal.aborted)
+                            throw error;
+                        this.worldbook.tavern = [];
+                        this.worldbook.tavernError = error instanceof Error ? error.message : '酒馆里的世界书没读出来。';
+                    }
+                }
+                else
+                    this.worldbook.tavernAvailable = false;
             }
-            this.worldbook.book ||= this.settings.worldbooks[0]?.name ?? this.worldbook.names[0] ?? '';
-            const name = this.worldbook.book;
-            const entries = name ? await readWorldbook(name, controller.signal) : [];
+            const mounted = this.settings.worldbooks.find(book => book.entries.length);
+            if (!this.worldbook.book && mounted) {
+                this.worldbook.book = mounted.name;
+                this.worldbook.bookSource = mounted.source ?? 'uploads';
+            }
+            this.worldbook.book ||= this.worldbook.names[0] ?? '';
+            const name = this.worldbook.book, source = this.worldbook.bookSource ?? 'uploads';
+            const entries = name ? await readWorldbook(name, controller.signal, source) : [];
             controller.signal.throwIfAborted();
             if (this.bookRequest !== controller || this.settings !== settings || this.worldbook.book !== name)
                 return;
@@ -1135,12 +1165,12 @@ export class ModelConfig {
                 if (draft && !draft.saving && draft.content === draft.savedContent)
                     this.worldbookDrafts.delete(key);
             }
-            if (attach && !settings.worldbooks.some(book => book.name === name && book.entries.length)) {
+            if (attach && !settings.worldbooks.some(book => book.name === name && (book.source ?? 'uploads') === source && book.entries.length)) {
                 const ids = entries.filter(entry => entry.enabled && entry.activation && entry.content.trim()).map(entry => entry.id);
                 if (!ids.length)
                     throw new Error(entries.some(entry => !entry.activation)
                         ? '这本书缺了激活规则，找回原文件再导一遍试试。' : '这本书里头是空的，找不到能挂的条目。');
-                this.setBookSelection(name, ids);
+                this.setBookSelection(name, ids, source);
             }
         }
         catch (error) {
@@ -1271,7 +1301,8 @@ export class ModelConfig {
     }
     async removeWorldbook() {
         const name = this.worldbook.book;
-        if (!name || !this.settings || this.saving || this.worldbook.busy || !this.worldbook.names.includes(name))
+        // Tavern books are never deleted from here.
+        if (!name || (this.worldbook.bookSource ?? 'uploads') !== 'uploads' || !this.settings || this.saving || this.worldbook.busy || !this.worldbook.names.includes(name))
             return;
         if (!window.confirm(`真要删掉传上来的“${name}”？上面挂着的条目也会一并撤掉。`))
             return;

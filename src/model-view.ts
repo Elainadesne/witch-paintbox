@@ -18,7 +18,14 @@ export interface ModelViewState {
   presetPage?: number;
   layerPreview?: { key: string; text: string; loading: boolean; error?: string };
   worldbook?: {
+    /** Books uploaded into the plugin library. */
     names: string[];
+    /** Books living in this Tavern, with their card/chat bindings. */
+    tavern?: { name: string; bindings: ('character' | 'chat')[] }[];
+    tavernAvailable?: boolean;
+    tavernError?: string;
+    /** Which side the open book comes from. */
+    bookSource?: 'uploads' | 'tavern';
     book: string;
     entries: WorldbookSourceEntry[];
     loading: boolean;
@@ -88,11 +95,16 @@ function worldbookActivationView(entry: WorldbookSourceEntry): string {
 
 export function worldbookSettingsView(settings: ModelSettings, state: ModelViewState['worldbook'], manage = false): string {
   const book = state?.book ?? '';
-  const selected = settings.worldbooks.find(item => item.name === book)?.entries ?? [];
+  const bookSource = state?.bookSource ?? 'uploads';
+  const selected = settings.worldbooks.find(item => item.name === book && (item.source ?? 'uploads') === bookSource)?.entries ?? [];
   const entries = state?.entries ?? [];
   const names = [...new Set(state?.names ?? [])];
   const attached = settings.worldbooks.filter(item => item.entries.length);
   const attachedNames = new Set(attached.map(item => item.name));
+  const tavern = state?.tavern ?? [];
+  const source = bookSource;
+  const tavernName = (item: { name: string }) => tavern.find(entry => entry.name === item.name)?.bindings ?? [];
+  const bindingText = (list: ('character' | 'chat')[]) => [list.includes('character') ? '本角色卡' : '', list.includes('chat') ? '本聊天' : ''].filter(Boolean).join(' · ');
   const stale = !state?.loading && !state?.error ? selected.filter(id => !entries.some(entry => entry.id === id)) : [];
   const count = settings.worldbooks.reduce((total, item) => total + item.entries.length, 0);
   const unavailable = state?.loading || state?.busy;
@@ -103,31 +115,40 @@ export function worldbookSettingsView(settings: ModelSettings, state: ModelViewS
       <div class="worldbook-picker-heading"><button type="button" class="worldbook-picker-toggle" data-model-action="toggle-worldbook-picker" aria-expanded="${Boolean(state?.pickerOpen)}"><span>世界书挂载</span><small>${state?.pickerOpen ? '收起列表' : '展开选择'}</small><span aria-hidden="true">${state?.pickerOpen ? '⌃' : '⌄'}</span></button>
         <button type="button" class="text-button" data-model-action="refresh-worldbooks"${unavailable ? ' disabled' : ''}>${state?.loading ? '读取中…' : '刷新'}</button></div>
       <div class="worldbook-attached" aria-label="已挂载的世界书">
-        ${attached.map(item => `<span class="worldbook-chip"><button type="button" data-model-action="choose-worldbook" data-book-name="${escape(item.name)}" aria-pressed="${item.name === book}" title="查看${escape(item.name)}的条目"${state?.busy ? ' disabled' : ''}>${escape(item.name)}</button><button type="button" class="worldbook-detach" data-model-action="detach-worldbook" data-book-name="${escape(item.name)}" aria-label="取消挂载${escape(item.name)}" title="仅取消挂载，不删除世界书"${state?.busy ? ' disabled' : ''}>×</button></span>`).join('')}
+        ${attached.map(item => `<span class="worldbook-chip"><button type="button" data-model-action="choose-worldbook" data-book-name="${escape(item.name)}" data-book-source="${item.source ?? 'uploads'}" aria-pressed="${item.name === book && (item.source ?? 'uploads') === source}" title="查看${escape(item.name)}的条目"${state?.busy ? ' disabled' : ''}>${item.source === 'tavern' ? '<small class="worldbook-from-tavern">酒馆</small>' : ''}${escape(item.name)}</button><button type="button" class="worldbook-detach" data-model-action="detach-worldbook" data-book-name="${escape(item.name)}" data-book-source="${item.source ?? 'uploads'}" aria-label="取消挂载${escape(item.name)}" title="仅取消挂载，不删除世界书"${state?.busy ? ' disabled' : ''}>×</button></span>`).join('')}
         ${attached.length ? '' : '<p class="config-status">还没挂世界书呢，点开上面列表就能挑，一次多挂几本也行。</p>'}
       </div>
       <div class="worldbook-picker-body"${state?.pickerOpen ? '' : ' hidden'}>
-        <p class="config-status">点一下书名就会把里面能用的条目全挂上；已经挂上的书，点一下就能在下面单条微调。</p>
+        <p class="config-status">点一下书名就会把里面能用的条目全挂上；已经挂上的书，点一下就能在下面单条微调。酒馆里的书直接从这里读，原书不会被改动。</p>
+        ${tavern.length || state?.tavernError || state?.tavernAvailable ? `<h4 class="worldbook-picker-title">酒馆世界书 <small>角色卡绑定 · 聊天绑定 · 本地书库</small></h4>
+        <div class="worldbook-picker-list" aria-label="酒馆里的世界书">${tavern.map(item => {
+          const isAttached = attachedNames.has(item.name);
+          const bound = bindingText(tavernName(item));
+          return `<button type="button" data-model-action="${isAttached ? 'choose-worldbook' : 'attach-worldbook'}" data-book-name="${escape(item.name)}" data-book-source="tavern" aria-pressed="${item.name === book && source === 'tavern'}"${state?.busy || (!isAttached && state?.loading) ? ' disabled' : ''}><span>${escape(item.name)}${bound ? `<small class="worldbook-binding">${escape(bound)}</small>` : ''}</span><small>${isAttached ? '已挂载' : '点击挂载'}</small></button>`;
+        }).join('')}${tavern.length ? '' : `<p class="config-status">${state?.tavernError ? escape(state.tavernError) : state?.tavernAvailable ? '酒馆里还没存过世界书。' : '这个环境接不到酒馆本体，只能挂画匣书库里的书。'}</p>`}</div>` : ''}
+        <h4 class="worldbook-picker-title">画匣书库 <small>从画匣上传的书</small></h4>
         <div class="worldbook-picker-list" aria-label="已上传的世界书">${names.map(name => {
           const isAttached = attachedNames.has(name);
-          return `<button type="button" data-model-action="${isAttached ? 'choose-worldbook' : 'attach-worldbook'}" data-book-name="${escape(name)}" aria-pressed="${name === book}"${state?.busy || (!isAttached && state?.loading) ? ' disabled' : ''}><span>${escape(name)}</span><small>${isAttached ? '已挂载' : '点击挂载'}</small></button>`;
+          return `<button type="button" data-model-action="${isAttached ? 'choose-worldbook' : 'attach-worldbook'}" data-book-name="${escape(name)}" data-book-source="uploads" aria-pressed="${name === book && source === 'uploads'}"${state?.busy || (!isAttached && state?.loading) ? ' disabled' : ''}><span>${escape(name)}</span><small>${isAttached ? '已挂载' : '点击挂载'}</small></button>`;
         }).join('')}${names.length ? '' : `<p class="config-status">${state?.loading ? '正翻着书单呢…' : '还没传过世界书进来。'}</p>`}</div>
       </div>
     </div>
     <p class="config-status">一共挂着 ${count} 条（来自 ${attached.length} 本书）。蓝灯每次必带，绿灯只有这一楼正文扫到关键词才亮。</p>
     ${manage ? '' : '<button type="button" class="text-button model-feature-link" data-page="features" data-feature-tab="worldbook">上传与管理世界书 →</button>'}
     ${state?.error ? `<p class="config-status is-error" role="status">${escape(state.error)}</p>` : ''}
-    ${book ? `<div class="worldbook-toolbar"><span>${escape(book)}</span><button type="button" class="text-button" data-model-action="select-worldbook"${unavailable || !entries.some(entry => entry.enabled && entry.activation && entry.content.trim()) ? ' disabled' : ''}>全选可用</button><button type="button" class="text-button" data-model-action="clear-worldbook"${unavailable || !selected.length ? ' disabled' : ''}>清空挂载</button>${manage ? `<button type="button" class="text-button worldbook-danger" data-model-action="delete-worldbook"${unavailable || !state?.names.includes(book) ? ' disabled' : ''}>删除世界书</button>` : ''}</div>
+    ${book ? `<div class="worldbook-toolbar"><span>${escape(book)}</span><button type="button" class="text-button" data-model-action="select-worldbook"${unavailable || !entries.some(entry => entry.enabled && entry.activation && entry.content.trim()) ? ' disabled' : ''}>全选可用</button><button type="button" class="text-button" data-model-action="clear-worldbook"${unavailable || !selected.length ? ' disabled' : ''}>清空挂载</button>${manage && source === 'uploads' ? `<button type="button" class="text-button worldbook-danger" data-model-action="delete-worldbook"${unavailable || !state?.names.includes(book) ? ' disabled' : ''}>删除世界书</button>` : ''}</div>
     <div class="worldbook-entry-list" aria-label="世界书条目">
       ${entries.map(entry => {
         const checked = selected.includes(entry.id);
         const status = !entry.enabled ? '关着，不会发给模型' : !entry.content.trim() ? '里头是空的，不会发' : '';
-        return `<div class="worldbook-entry-row"><label class="worldbook-entry"><input type="checkbox" data-worldbook-entry="${escape(entry.id)}" data-worldbook-name="${escape(book)}"${checked ? ' checked' : ''}${unavailable || ((!entry.enabled || !entry.activation || !entry.content.trim()) && !checked) ? ' disabled' : ''}><span>${escape(entry.name || '未命名条目')}${worldbookActivationView(entry)}<small data-worldbook-entry-status${status ? '' : ' hidden'}>${status}</small></span></label>${manage ? `<button type="button" class="text-button" data-model-action="preview-worldbook-entry" data-entry-id="${escape(entry.id)}" aria-label="查看${escape(entry.name)}内容" aria-pressed="${preview?.id === entry.id}"${unavailable ? ' disabled' : ''}>查看</button>` : ''}</div>`;
+        return `<div class="worldbook-entry-row"><label class="worldbook-entry"><input type="checkbox" data-worldbook-entry="${escape(entry.id)}" data-worldbook-name="${escape(book)}" data-book-source="${source}"${checked ? ' checked' : ''}${unavailable || ((!entry.enabled || !entry.activation || !entry.content.trim()) && !checked) ? ' disabled' : ''}><span>${escape(entry.name || '未命名条目')}${worldbookActivationView(entry)}<small data-worldbook-entry-status${status ? '' : ' hidden'}>${status}</small></span></label>${manage ? `<button type="button" class="text-button" data-model-action="preview-worldbook-entry" data-entry-id="${escape(entry.id)}" aria-label="查看${escape(entry.name)}内容" aria-pressed="${preview?.id === entry.id}"${unavailable ? ' disabled' : ''}>查看</button>` : ''}</div>`;
       }).join('')}
-      ${stale.map(id => `<label class="worldbook-entry is-unavailable"><input type="checkbox" data-worldbook-entry="${escape(id)}" data-worldbook-name="${escape(book)}" checked${state?.busy ? ' disabled' : ''}><span>条目 ${escape(id)}<small>已失效，可取消挂载</small></span></label>`).join('')}
+      ${stale.map(id => `<label class="worldbook-entry is-unavailable"><input type="checkbox" data-worldbook-entry="${escape(id)}" data-worldbook-name="${escape(book)}" data-book-source="${source}" checked${state?.busy ? ' disabled' : ''}><span>条目 ${escape(id)}<small>已失效，可取消挂载</small></span></label>`).join('')}
       ${entries.length || stale.length ? '' : `<p class="config-status">${state?.loading ? '正在读条目…' : state?.error ? '读出来以后会列在这里。' : '这本书里头空空如也，没有能挂的条目。'}</p>`}
     </div>` : ''}
-    ${manage && preview ? `<div class="worldbook-preview"><h3 class="subsection-title">${escape(preview.name)}</h3><textarea class="preset-layer-preview" rows="9" data-worldbook-content="${escape(preview.id)}" data-worldbook-name="${escape(book)}" aria-label="世界书条目内容" aria-describedby="worldbook-content-status" spellcheck="false"${state?.busy ? ' disabled' : ''}>${escape(editor?.content ?? preview.content)}</textarea><p id="worldbook-content-status" class="config-status${editor?.error ? ' is-error' : ''}" data-worldbook-content-status role="status">${escape(editor?.status ?? '点进框里就能改，鼠标点到别处就自动存上。')}</p></div>` : ''}
+    ${manage && preview ? `<div class="worldbook-preview"><h3 class="subsection-title">${escape(preview.name)}</h3>${source === 'tavern'
+      ? `<textarea class="preset-layer-preview" rows="9" readonly aria-label="世界书条目内容（只读）">${escape(preview.content)}</textarea><p class="config-status">酒馆里的书在这里只读，要改文字回酒馆的世界书面板改。</p>`
+      : `<textarea class="preset-layer-preview" rows="9" data-worldbook-content="${escape(preview.id)}" data-worldbook-name="${escape(book)}" aria-label="世界书条目内容" aria-describedby="worldbook-content-status" spellcheck="false"${state?.busy ? ' disabled' : ''}>${escape(editor?.content ?? preview.content)}</textarea><p id="worldbook-content-status" class="config-status${editor?.error ? ' is-error' : ''}" data-worldbook-content-status role="status">${escape(editor?.status ?? '点进框里就能改，鼠标点到别处就自动存上。')}</p>`}</div>` : ''}
     <p class="config-status">挑完书和条目会自动存好。</p>
   </div>`;
 }

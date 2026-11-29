@@ -122,7 +122,8 @@ function mergeWorldbooks(config, books, attachments, mode) {
     // Skipped books keep local mounts; written books take the file's mounts, or keep local picks that still exist.
     for (const provider of IMAGE_PROVIDERS) {
         const preset = config.model.presets[provider];
-        const incoming = new Map(attachments[provider].filter(selected => written.has(selected.name)).map(selected => [selected.name, selected]));
+        // Tavern mounts reference the importer's own Tavern books; they never come from the file.
+        const incoming = new Map(attachments[provider].filter(selected => selected.source !== 'tavern' && written.has(selected.name)).map(selected => [selected.name, selected]));
         const kept = preset.worldbooks.flatMap(selected => {
             const book = written.get(selected.name);
             if (!book)

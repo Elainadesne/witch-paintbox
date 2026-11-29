@@ -105,9 +105,12 @@ export function validateModelSettings(value) {
         const name = text(book.name, 512);
         if (!name.trim())
             invalid();
-        return { name, entries: stringList(book.entries, 10_000) };
+        if (book.source !== undefined && book.source !== 'uploads' && book.source !== 'tavern')
+            invalid();
+        return { name, entries: stringList(book.entries, 10_000), ...(book.source === 'tavern' ? { source: 'tavern' } : {}) };
     });
-    if (new Set(worldbooks.map(book => book.name)).size !== worldbooks.length)
+    // A Tavern book and an uploaded book may carry the same name; they are different mounts.
+    if (new Set(worldbooks.map(book => `${book.source ?? 'uploads'}:${book.name}`)).size !== worldbooks.length)
         invalid();
     // Removed entries simply drop out of their groups and schemes.
     const ids = new Set(all.map(entry => entry.id));
@@ -182,12 +185,13 @@ export function loadModelSettings(provider = loadImageSettings().provider) {
 }
 export function hasSavedModelSettings() { return settingsStorage.hasSaved(); }
 /** A deleted book must disappear from both provider presets. */
+/** Only the plugin library's book is gone; a Tavern book with the same name stays mounted. */
 export async function detachStoredWorldbook(name) {
     if (!hasSavedModelSettings())
         return;
     await settingsStorage.update(settings => {
         for (const provider of IMAGE_PROVIDERS) {
-            settings.presets[provider].worldbooks = settings.presets[provider].worldbooks.filter(book => book.name !== name);
+            settings.presets[provider].worldbooks = settings.presets[provider].worldbooks.filter(book => book.name !== name || book.source === 'tavern');
         }
         return settings;
     });

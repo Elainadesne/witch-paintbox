@@ -14,7 +14,7 @@ export function registerBuiltinLayers(): () => void {
         const messages: { role: 'system'; content: string }[] = [];
         for (const selected of context.settings?.worldbooks ?? []) {
           if (!selected.entries.length) continue;
-          const entries = await readWorldbook(selected.name, context.signal);
+          const entries = await readWorldbook(selected.name, context.signal, selected.source);
           context.signal?.throwIfAborted();
           if (selected.entries.some(id => !entries.some(entry => entry.id === id))) {
             throw new Error(`“${selected.name}”里原本挂着的条目有几条被删掉了，再去重新挑一下吧。`);

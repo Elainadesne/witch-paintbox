@@ -1,3 +1,4 @@
+import { readTavernWorldbook } from './tavern-worldbook.js';
 import { getHostStore, readHostJson, withHostLock, writeHostJson } from './host-storage.js';
 
 export interface WorldbookActivation {
@@ -21,6 +22,8 @@ export interface WorldbookSourceEntry {
 }
 
 export interface StoredWorldbook { name: string; entries: WorldbookSourceEntry[] }
+/** Where a mounted book lives: the plugin's own library or the Tavern installation. */
+export type WorldbookSourceKind = 'uploads' | 'tavern';
 const databaseName = 'witch-paintbox-worldbooks';
 const storeName = 'books';
 const namesStoreName = 'names';
@@ -325,8 +328,10 @@ export async function listWorldbooks(signal?: AbortSignal): Promise<string[]> {
   return keys.map(bookName).sort((a, b) => a.localeCompare(b));
 }
 
-export async function readWorldbook(name: string, signal?: AbortSignal): Promise<WorldbookSourceEntry[]> {
+export async function readWorldbook(name: string, signal?: AbortSignal, source: WorldbookSourceKind = 'uploads'): Promise<WorldbookSourceEntry[]> {
   signal?.throwIfAborted();
+  // Tavern books are read through the host API every time; nothing is copied into the library.
+  if (source === 'tavern') return readTavernWorldbook(name, signal ?? new AbortController().signal);
   const key = bookName(name);
   if (getHostStore()) return withHostLock(hostLock, async () => {
     const manifest = await nativeManifest(signal);
