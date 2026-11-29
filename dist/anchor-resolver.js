@@ -1,16 +1,21 @@
-import { loadAnchors } from './anchor-store.js';
+import { anchorsForScope, loadAnchors } from './anchor-store.js';
+import { anchorScopes } from './chat-host.js';
 import { loadSharedOutfits } from './shared-outfit-store.js';
 import { withFault } from './pet-events.js';
 const alternateClothing = new Set(['nude', 'completely nude', 'topless', 'bikini', 'swimsuit', 'nightgown', 'towel']);
+/** Only this card's characters plus the global ones; nothing outside a chat but the global ones. */
+export async function loadActiveAnchors() {
+    return anchorsForScope(await loadAnchors(), anchorScopes());
+}
 export async function resolveStoredAnchorPrompt(prompt) {
     return (await resolveStoredAnchorPromptFields(prompt)).positive;
 }
-export async function resolveStoredAnchorPromptFields(prompt) {
+export async function resolveStoredAnchorPromptFields(prompt, options = {}) {
     if (!/[\p{Script=Han}@#]/u.test(prompt))
-        return { positive: prompt, negative: '' };
-    const anchors = /[\p{Script=Han}@]/u.test(prompt) ? await loadAnchors() : [];
+        return { positive: prompt, negative: '', references: [], skipped: [] };
+    const anchors = /[\p{Script=Han}@]/u.test(prompt) ? await loadActiveAnchors() : [];
     const outfits = prompt.includes('#') ? loadSharedOutfits() : [];
-    return resolveAnchorPromptFields(prompt, anchors, outfits);
+    return resolveAnchorPromptFields(prompt, anchors, outfits, options);
 }
 // Only reference names decode protocol escapes; stored tag strings and all
 // other NAI escapes must survive expansion unchanged.
@@ -101,11 +106,16 @@ export function resolveAnchorPrompt(prompt, anchors, sharedOutfits = []) {
     return resolveAnchorPromptFields(prompt, anchors, sharedOutfits).positive;
 }
 /** Resolve each source field independently so a character's negatives stay in its own column. */
-export function resolveAnchorPromptFields(prompt, anchors, sharedOutfits = []) {
+export function resolveAnchorPromptFields(prompt, anchors, sharedOutfits = [], options = {}) {
     const names = new Map();
+    // In a group chat two member cards may reuse a name; the first loaded one keeps it.
     for (const anchor of anchors)
         for (const name of [anchor.name, ...anchor.aliases])
-            names.set(name, anchor);
+            if (!names.has(name))
+                names.set(name, anchor);
+    const pictureLimit = Math.max(0, Math.floor(options.pictures ?? 0));
+    const attached = new Map();
+    const skipped = new Set();
     const orderedNames = [...names.keys()].sort((a, b) => b.length - a.length);
     const shared = new Map(sharedOutfits.map(outfit => [outfit.name, outfit]));
     let omitDefault = false;
@@ -169,8 +179,23 @@ export function resolveAnchorPromptFields(prompt, anchors, sharedOutfits = []) {
             negativeAnchors.add(anchor.id);
             negatives.push(anchor.negative);
         }
+        // An outfit's own picture shows that look; otherwise the character picture stands in.
+        const outfitPicture = outfit?.image ?? null;
+        const picture = outfitPicture ?? anchor.portrait;
+        if (pictureLimit && active && picture) {
+            const key = `${anchor.id}/${outfitPicture ? outfit.id : ''}`;
+            const label = outfitPicture ? `${anchor.name}（${outfit.name}）` : anchor.name;
+            if (!attached.has(key) && attached.size < pictureLimit)
+                attached.set(key, { label, blob: picture });
+            if (!attached.has(key))
+                skipped.add(label);
+            else if (anchor.referenceMode === 'image') {
+                // The picture replaces the text it covers; the name stays so the model can tie it to the picture.
+                return outfitPicture ? anchor.name : [anchor.name, outfit?.tags].filter(Boolean).join(', ');
+            }
+        }
         return [anchor.appearance, outfit?.tags].filter(Boolean).join(', ');
     });
     // Stored negative tags are opaque text, never another round of @/# or |/~ parsing.
-    return { positive, negative: negatives.join(', ') };
+    return { positive, negative: negatives.join(', '), references: [...attached.values()], skipped: [...skipped] };
 }

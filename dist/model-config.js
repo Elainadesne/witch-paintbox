@@ -1,7 +1,9 @@
 import { fetchModelList } from './model-api.js';
 import { featureLayerMessages, listFeatureLayers, onFeatureLayersChanged } from './feature-layers.js';
 import { createPromptOrder, detachStoredWorldbook, hasSavedModelSettings, isImageSizeModeSaving, loadModelSettings, saveImageSizeMode, saveModelSettings, modelPresetSettings, modelSharedSettings } from './model-settings.js';
-import { modelChoicesView, modelPickerView, modelSettingsView, presetIndexView, presetWorkspaceView, worldbookSettingsView, PRESET_PAGE_SIZE } from './model-view.js';
+import { modelChoicesView, modelPickerView, modelSettingsView, presetGroupsView, presetIndexView, presetWorkspaceView, worldbookSettingsView, PRESET_PAGE_SIZE, WORLDBOOK_TAB } from './model-view.js';
+import { applyScheme, captureScheme, deriveGroups, effectiveGroups, exclusiveOff, newGroupId, UNGROUPED_ID } from './preset-groups.js';
+import { currentPreferences, savePresetLayout } from './settings.js';
 import { importModelPreset, MAX_PRESET_BYTES, MAX_PRESET_ENTRIES } from './preset-import.js';
 import { deleteWorldbook, importWorldbook, listWorldbooks, onWorldbooksChanged, readWorldbook, updateWorldbookEntryContent } from './worldbook-source.js';
 import { onAnchorsChanged } from './anchor-store.js';
@@ -35,6 +37,12 @@ export class ModelConfig {
     selectedKey = '';
     presetPage = 0;
     preview;
+    layout = currentPreferences().presetLayout;
+    groupTab = '';
+    openEntry = '';
+    schemeId = '';
+    schemeName = '';
+    get consoleWorldbook() { return this.page === 'model' && this.layout === 'groups' && this.groupTab === WORLDBOOK_TAB; }
     worldbook = { names: [], book: '', entries: [], loading: false, error: '' };
     booksLoaded = false;
     worldbookNotice = '';
@@ -73,7 +81,7 @@ export class ModelConfig {
                 this.booksLoaded = false;
                 if (this.worldbook.busy || this.savingWorldbookContent)
                     return;
-                if (this.page === 'worldbook' || this.selectedKey === 'layer:worldbook')
+                if (this.page === 'worldbook' || this.selectedKey === 'layer:worldbook' || this.consoleWorldbook)
                     this.loadSelectedSource();
             }),
             onContextFilterStatusChanged(() => this.syncFilterStatus()),
@@ -136,7 +144,7 @@ export class ModelConfig {
             const stored = loadModelSettings(provider);
             if (scope !== 'all' && this.settings) {
                 const fields = scope === 'worldbooks' ? ['worldbooks']
-                    : ['presetName', 'head', 'tail', 'promptOrder', 'enabledLayers', 'parseImageMarkers', 'hideImageContext'];
+                    : ['presetName', 'head', 'tail', 'promptOrder', 'enabledLayers', 'parseImageMarkers', 'hideImageContext', 'groups', 'schemes'];
                 const imported = Object.fromEntries(fields.map(key => [key, structuredClone(stored[key])]));
                 this.settings = { ...this.settings, ...imported };
                 this.saved = JSON.stringify({ ...(this.saved ? JSON.parse(this.saved) : stored), ...imported });
@@ -496,7 +504,9 @@ export class ModelConfig {
         this.presetPage = Math.max(0, Math.min(this.presetPage, lastPage));
         return { saved: this.isSaved(), saving: this.savingSettings, refreshing: this.refresh !== null, selectedKey: this.selectedKey, presetPage: this.presetPage,
             layerPreview: this.preview, worldbook: this.worldbookState(), filterStatus: getContextFilterStatus(),
-            importNotice: this.importNotice || undefined, importError: this.importError };
+            importNotice: this.importNotice || undefined, importError: this.importError,
+            layout: this.layout, groupTab: this.groupTab, openEntry: this.openEntry, schemeId: this.schemeId, schemeName: this.schemeName,
+            worldbookNotice: this.worldbookNotice, worldbookError: this.worldbookError };
     }
     render() {
         this.preserveWorldbookFocus(() => this.renderContent());
@@ -577,13 +587,76 @@ export class ModelConfig {
     renderSources() {
         if (!this.settings || !this.container)
             return;
-        if (this.page === 'worldbook') {
+        if (this.consoleWorldbook)
+            this.renderConsole();
+        else if (this.page === 'worldbook') {
             const node = this.container.querySelector('[data-worldbook-settings]');
             if (node)
                 this.preserveWorldbookFocus(() => { node.outerHTML = worldbookSettingsView(this.settings, this.worldbookState(), true); });
         }
-        else if (this.page === 'model' && this.selectedKey.startsWith('layer:'))
+        else if (this.page === 'model' && this.layout === 'order' && this.selectedKey.startsWith('layer:'))
             this.renderPreset();
+    }
+    /** Redraw only the category console, keeping keyboard focus on the same control. */
+    renderConsole() {
+        const node = this.container?.querySelector('[data-preset-groups]');
+        if (!this.settings || !node)
+            return;
+        const root = this.container.getRootNode();
+        const active = root.activeElement instanceof HTMLElement && node.contains(root.activeElement) && !root.activeElement.closest('[data-worldbook-settings]') ? root.activeElement : null;
+        const keys = ['presetEnabled', 'groupField', 'groupId', 'modelAction', 'entryId', 'entryGroup', 'presetKey'];
+        const wanted = active ? keys.map(key => active.dataset[key] ?? '') : null;
+        const isWanted = (element) => wanted !== null && keys.every((key, index) => (element.dataset[key] ?? '') === wanted[index]);
+        this.preserveWorldbookFocus(() => { node.outerHTML = presetGroupsView(this.settings, this.state()); });
+        if (!wanted || wanted.every(value => !value))
+            return;
+        const next = Array.from(this.container.querySelectorAll('[data-preset-groups] input, [data-preset-groups] select, [data-preset-groups] button')).find(isWanted);
+        next?.focus({ preventScroll: true });
+    }
+    /** Auto groups (from separators) become the player's own before the first edit. */
+    ownGroups() {
+        const settings = this.settings;
+        if (!settings.groups.length)
+            settings.groups = deriveGroups(this.orderedEntries());
+        return settings.groups;
+    }
+    orderedEntries() {
+        const settings = this.settings;
+        const byKey = new Map([...settings.head, ...settings.tail].map(entry => [`prompt:${entry.id}`, entry]));
+        return settings.promptOrder.flatMap(key => byKey.get(key) ?? []);
+    }
+    switchEntry(entry, enabled) {
+        entry.enabled = enabled;
+        if (enabled)
+            exclusiveOff(effectiveGroups(this.settings.groups, this.orderedEntries()).groups, [...this.settings.head, ...this.settings.tail], entry.id);
+        if (this.layout === 'groups')
+            this.renderConsole();
+        else
+            this.renderPresetIndex();
+    }
+    moveEntryToGroup(id, target) {
+        const groups = this.ownGroups();
+        for (const group of groups)
+            group.itemIds = group.itemIds.filter(item => item !== id);
+        const group = groups.find(item => item.id === target);
+        if (group)
+            group.itemIds.push(id);
+        this.groupTab = group ? group.id : UNGROUPED_ID;
+    }
+    addConsoleEntry(groupId) {
+        const settings = this.settings;
+        if (settings.head.length + settings.tail.length >= MAX_PRESET_ENTRIES)
+            throw new Error(`预设最多装 ${MAX_PRESET_ENTRIES} 条，再多塞不下了。`);
+        const id = `${Date.now().toString(36)}-${crypto.getRandomValues(new Uint32Array(1))[0].toString(36)}`;
+        settings.head.push({ id, name: '新条目', role: 'system', content: '', enabled: true });
+        const group = groupId === UNGROUPED_ID ? undefined : this.ownGroups().find(item => item.id === groupId);
+        const last = group ? Math.max(-1, ...group.itemIds.map(item => settings.promptOrder.indexOf(`prompt:${item}`))) : -1;
+        settings.promptOrder.splice(last >= 0 ? last + 1 : settings.promptOrder.indexOf('input'), 0, `prompt:${id}`);
+        group?.itemIds.push(id);
+        this.openEntry = id;
+        this.renderConsole();
+        this.changed();
+        this.container?.querySelector('[data-preset-groups] [data-prompt-field="name"]')?.select();
     }
     preserveWorldbookFocus(render) {
         const root = this.container?.getRootNode();
@@ -682,6 +755,43 @@ export class ModelConfig {
             this.setBookSelection(name, [...selected]);
             return;
         }
+        if (input.hasAttribute('data-scheme-name')) {
+            this.schemeName = input.value;
+            return;
+        }
+        if (input instanceof HTMLSelectElement && input.hasAttribute('data-scheme-select')) {
+            const scheme = settings.schemes.find(item => item.id === input.value);
+            if (!scheme)
+                return;
+            applyScheme(scheme, [...settings.head, ...settings.tail]);
+            this.schemeId = scheme.id;
+            this.renderConsole();
+            this.changed(0);
+            return;
+        }
+        if (input instanceof HTMLSelectElement && input.dataset.entryGroup) {
+            this.moveEntryToGroup(input.dataset.entryGroup, input.value);
+            this.renderConsole();
+            this.changed(0);
+            return;
+        }
+        if (input.dataset.groupField) {
+            const group = this.ownGroups().find(item => item.id === input.dataset.groupId);
+            if (!group)
+                return;
+            if (input.dataset.groupField === 'name') {
+                group.name = input.value.slice(0, 128);
+                const label = Array.from(this.container.querySelectorAll('.console-tab')).find(tab => tab.dataset.groupId === group.id)?.querySelector('span');
+                if (label)
+                    label.textContent = group.name;
+            }
+            else if (input instanceof HTMLInputElement && input.dataset.groupField === 'radio') {
+                group.radio = input.checked;
+                this.renderConsole();
+            }
+            this.changed();
+            return;
+        }
         const field = input.dataset.modelField;
         if (field) {
             switch (field) {
@@ -755,7 +865,7 @@ export class ModelConfig {
                     void this.changeSizeProtocol(sizeMode, input.checked);
                     return;
                 }
-                entry.enabled = input.checked;
+                this.switchEntry(entry, input.checked);
             }
         }
         else
@@ -814,6 +924,64 @@ export class ModelConfig {
             }
             else if (action === 'refresh-layer')
                 void this.refreshPreview();
+            else if (action === 'toggle-preset-layout') {
+                this.layout = this.layout === 'order' ? 'groups' : 'order';
+                savePresetLayout(this.layout);
+                this.render();
+                this.loadSelectedSource();
+            }
+            else if (action === 'group-tab') {
+                this.groupTab = button.dataset.groupId ?? '';
+                this.openEntry = '';
+                this.renderConsole();
+                this.loadSelectedSource();
+            }
+            else if (action === 'open-entry') {
+                this.openEntry = this.openEntry === button.dataset.entryId ? '' : button.dataset.entryId ?? '';
+                this.renderConsole();
+            }
+            else if (action === 'add-group') {
+                const group = { id: newGroupId(), name: '新分类', itemIds: [] };
+                this.ownGroups().push(group);
+                this.groupTab = group.id;
+                this.openEntry = '';
+                this.renderConsole();
+                this.changed();
+                this.container?.querySelector('[data-group-field="name"]')?.select();
+            }
+            else if (action === 'delete-group') {
+                const groups = this.ownGroups(), index = groups.findIndex(item => item.id === button.dataset.groupId);
+                if (index < 0)
+                    return;
+                groups.splice(index, 1);
+                this.groupTab = '';
+                this.openEntry = '';
+                this.renderConsole();
+                this.changed(0);
+            }
+            else if (action === 'add-group-entry')
+                this.addConsoleEntry(button.dataset.groupId ?? UNGROUPED_ID);
+            else if (action === 'save-scheme') {
+                const name = this.schemeName.trim();
+                if (!name)
+                    throw new Error('先给方案起个名字。');
+                const entries = [...this.settings.head, ...this.settings.tail], captured = captureScheme(name, entries);
+                const existing = this.settings.schemes.find(item => item.name === name);
+                if (existing)
+                    existing.enabledMap = captured.enabledMap;
+                else
+                    this.settings.schemes.push(captured);
+                this.schemeId = existing?.id ?? captured.id;
+                this.schemeName = '';
+                this.renderConsole();
+                this.changed(0);
+            }
+            else if (action === 'delete-scheme') {
+                this.settings.schemes = this.settings.schemes.filter(item => item.id !== button.dataset.schemeId);
+                this.schemeId = '';
+                this.renderConsole();
+                this.changed(0);
+            }
             else if (action === 'select-worldbook' || action === 'clear-worldbook') {
                 this.setBookSelection(this.worldbook.book, action === 'clear-worldbook' ? [] : this.worldbook.entries.filter(entry => entry.enabled && entry.activation && entry.content.trim()).map(entry => entry.id));
             }
@@ -853,6 +1021,14 @@ export class ModelConfig {
                     this.settings.head = this.settings.head.filter(item => `prompt:${item.id}` !== key);
                     this.settings.tail = this.settings.tail.filter(item => `prompt:${item.id}` !== key);
                     order.splice(index, 1);
+                    for (const group of this.settings.groups)
+                        group.itemIds = group.itemIds.filter(id => `prompt:${id}` !== key);
+                    if (this.layout === 'groups') {
+                        this.openEntry = '';
+                        this.renderConsole();
+                        this.changed();
+                        return;
+                    }
                     if (this.selectedKey === key) {
                         this.selectedKey = order[Math.min(index, order.length - 1)];
                         this.showPresetKey();
@@ -926,9 +1102,9 @@ export class ModelConfig {
         this.container?.querySelector('[data-model-action="toggle-worldbook-picker"]')?.focus({ preventScroll: true });
     }
     loadSelectedSource() {
-        if (this.page === 'worldbook' || (this.page === 'model' && this.selectedKey === 'layer:worldbook'))
+        if (this.page === 'worldbook' || this.consoleWorldbook || (this.page === 'model' && this.layout === 'order' && this.selectedKey === 'layer:worldbook'))
             void this.refreshWorldbooks(!this.booksLoaded);
-        if (this.page === 'model' && this.selectedKey.startsWith('layer:'))
+        if (this.page === 'model' && this.layout === 'order' && this.selectedKey.startsWith('layer:'))
             void this.refreshPreview();
     }
     async refreshWorldbooks(reloadNames = true, attach = false) {
@@ -980,7 +1156,7 @@ export class ModelConfig {
         }
     }
     async refreshPreview() {
-        if (!this.settings || !this.container || this.page !== 'model' || !this.selectedKey.startsWith('layer:'))
+        if (!this.settings || !this.container || this.page !== 'model' || this.layout !== 'order' || !this.selectedKey.startsWith('layer:'))
             return;
         this.previewRequest?.abort();
         const controller = new AbortController();
@@ -1154,6 +1330,7 @@ export class ModelConfig {
             const imported = importModelPreset(source, file.name.replace(/\.json$/i, ''));
             const layers = settings.promptOrder.filter(key => key.startsWith('layer:')).map(key => key.slice(6));
             this.settings = normalizeSizeProtocolEntries({ ...settings, presetName: imported.presetName, head: imported.head, tail: imported.tail,
+                groups: imported.groups, schemes: imported.schemes,
                 promptOrder: createPromptOrder(imported.head, imported.tail, layers) });
             this.selectedKey = this.settings.promptOrder[0];
             this.presetPage = 0;

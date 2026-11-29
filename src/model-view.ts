@@ -4,6 +4,7 @@ import { listFeatureLayers } from './feature-layers.js';
 import type { WorldbookSourceEntry } from './worldbook-source.js';
 import { getHostStore } from './host-storage.js';
 import { imageSizeEntryMode } from './image-size-mode.js';
+import { effectiveGroups, isArchiveGroup, isLockedEntry, isRadioGroup, schemeMatches, UNGROUPED_ID } from './preset-groups.js';
 
 export const PRESET_PAGE_SIZE = 100;
 
@@ -28,7 +29,17 @@ export interface ModelViewState {
     editor?: { id: string; content: string; status: string; error: boolean };
   };
   filterStatus?: { enabled: boolean; active: boolean; error: string };
+  /** 'groups' shows the author's categories as tabs; 'order' is the send-order editor. */
+  layout?: 'groups' | 'order';
+  groupTab?: string;
+  openEntry?: string;
+  schemeId?: string;
+  schemeName?: string;
+  worldbookNotice?: string;
+  worldbookError?: boolean;
 }
+
+export const WORLDBOOK_TAB = '__worldbook';
 
 function escape(value: string | number): string {
   return String(value).replace(/[&<>"']/g, character => ({
@@ -40,7 +51,7 @@ function options(items: { value: string; label: string }[], selected: string): s
   return items.map(item => `<option value="${escape(item.value)}"${item.value === selected ? ' selected' : ''}>${escape(item.label)}</option>`).join('');
 }
 
-function promptEditor(entry: PromptEntry): string {
+function promptEditor(entry: PromptEntry, rows = 15): string {
   return `<div class="preset-editor-fields" data-entry-id="${escape(entry.id)}">
     <div class="preset-entry-fields">
       <label class="config-field"><span>条目名称</span><input type="text" data-prompt-field="name" value="${escape(entry.name)}" maxlength="256"></label>
@@ -50,7 +61,7 @@ function promptEditor(entry: PromptEntry): string {
         { value: 'assistant', label: '助手 · assistant' },
       ], entry.role)}</select></label>
     </div>
-    <label class="config-field preset-content"><span>提示词内容</span><textarea data-prompt-field="content" rows="15" maxlength="65536" spellcheck="false">${escape(entry.content)}</textarea></label>
+    <label class="config-field preset-content"><span>提示词内容</span><textarea data-prompt-field="content" rows="${rows}" maxlength="65536" spellcheck="false">${escape(entry.content)}</textarea></label>
     ${entry.marker ? '<p class="config-status">这是酒馆的占位标记，留在这里给你对位子看，请求时不会发出去。</p>' : ''}
   </div>`;
 }
@@ -169,6 +180,82 @@ export function presetWorkspaceView(settings: ModelSettings, state: ModelViewSta
     <div class="preset-detail"><header class="preset-detail-heading"><h3>${current ? '编辑条目' : escape(titleFor(selected))}</h3>${current ? '' : '<span>自动读取</span>'}</header>${detail}</div>`;
 }
 
+function entrySnippet(content: string): string {
+  const text = content.replace(/\s+/g, ' ').trim();
+  return text ? (text.length > 72 ? `${text.slice(0, 72)}…` : text) : '（空）';
+}
+
+/** Category console: tabs on top, entries below; picking an entry opens its name and content. */
+export function presetGroupsView(settings: ModelSettings, state: ModelViewState): string {
+  const entries = [...settings.head, ...settings.tail];
+  const order = new Map(settings.promptOrder.map((key, index) => [key, index]));
+  const ordered = [...entries].sort((a, b) => (order.get(`prompt:${a.id}`) ?? 0) - (order.get(`prompt:${b.id}`) ?? 0));
+  const byId = new Map(entries.map(entry => [entry.id, entry]));
+  const { groups, ungrouped } = effectiveGroups(settings.groups, ordered);
+  const tabs = [...groups.map(group => ({ id: group.id, name: group.name, ids: group.itemIds, group })),
+    ...(ungrouped.length ? [{ id: UNGROUPED_ID, name: '未分组', ids: ungrouped, group: undefined }] : [])];
+  const fallback = tabs.find(tab => !tab.group || !isArchiveGroup(tab.group))?.id ?? tabs[0]?.id ?? WORLDBOOK_TAB;
+  const active = state.groupTab === WORLDBOOK_TAB || tabs.some(tab => tab.id === state.groupTab) ? state.groupTab! : fallback;
+  const tab = tabs.find(item => item.id === active);
+  const derived = !settings.groups.length && groups.length > 0;
+  const scheme = settings.schemes.find(item => item.id === state.schemeId);
+  const matching = settings.schemes.find(item => schemeMatches(item, entries));
+  const mounted = settings.worldbooks.reduce((total, book) => total + book.entries.length, 0);
+  const tabButton = (id: string, name: string, badge: string, extra = '') => `<button type="button" class="console-tab${extra}" data-model-action="group-tab" data-group-id="${escape(id)}" aria-pressed="${id === active}"><span>${escape(name)}</span><small>${badge}</small></button>`;
+  const rows = (tab?.ids ?? []).map(id => byId.get(id)).filter((entry): entry is PromptEntry => !!entry)
+    .sort((a, b) => (order.get(`prompt:${a.id}`) ?? 0) - (order.get(`prompt:${b.id}`) ?? 0));
+  const radio = tab?.group ? isRadioGroup(tab.group) : false;
+  const groupOptions = [...groups.map(group => ({ value: group.id, label: group.name })), { value: UNGROUPED_ID, label: '未分组' }];
+  const body = active === WORLDBOOK_TAB
+    ? `<div class="console-worldbook">
+        <label class="config-field"><span>上传世界书 · JSON · 可多选</span><input type="file" data-worldbook-file accept=".json,application/json" multiple${state.worldbook?.busy ? ' disabled' : ''}></label>
+        <p class="config-status${state.worldbookError ? ' is-error' : ''}" data-worldbook-status role="status">${escape(state.worldbookNotice ?? '')}</p>
+        ${worldbookSettingsView(settings, state.worldbook, true)}
+        <div class="console-layers">${listFeatureLayers().map(layer => `<label class="prompt-enable"><input type="checkbox" data-layer-id="${escape(layer.id)}"${settings.enabledLayers.includes(layer.id) ? ' checked' : ''}>发送「${escape(layer.title)}」</label>`).join('')}</div>
+      </div>`
+    : `<div class="console-group-head">
+        ${tab?.group ? `<label class="config-field console-group-name"><span>分类名称</span><input type="text" data-group-field="name" data-group-id="${escape(tab.id)}" value="${escape(tab.group.name)}" maxlength="128"></label>
+          <label class="prompt-enable" title="单选时打开一条会关掉同组其他条目；名字里带“二选一 / 三选一 / 单选”时默认是单选"><input type="checkbox" data-group-field="radio" data-group-id="${escape(tab.id)}"${radio ? ' checked' : ''}>单选</label>
+          <button type="button" class="text-button worldbook-danger" data-model-action="delete-group" data-group-id="${escape(tab.id)}">删除分类</button>`
+          : '<p class="config-status">这些条目还没归到任何分类里，展开条目就能挑一个分类放进去。</p>'}
+        <button type="button" class="text-button" data-model-action="add-group-entry" data-group-id="${escape(active)}">＋ 新增条目</button>
+      </div>
+      ${derived ? '<p class="config-status">这份预设没带作者分类，先按里面的分隔条目自动分好了；一改名或挪条目就会存成你自己的分类。</p>' : ''}
+      <ul class="console-entries" data-radio="${radio}">${rows.map(entry => {
+        const locked = isLockedEntry(entry);
+        const open = state.openEntry === entry.id;
+        const protocol = imageSizeEntryMode(entry);
+        return `<li class="console-entry${open ? ' is-open' : ''}${entry.enabled ? ' is-on' : ''}" data-console-entry="${escape(entry.id)}">
+          <div class="console-entry-line">
+            <label class="console-switch" title="${entry.enabled ? '关掉' : '打开'}${escape(entry.name)}"><input type="checkbox" data-preset-enabled="prompt:${escape(entry.id)}" aria-label="启用${escape(entry.name)}"${entry.enabled ? ' checked' : ''}${entry.marker || (protocol && state.saving) ? ' disabled' : ''}></label>
+            <button type="button" class="console-entry-title" data-model-action="open-entry" data-entry-id="${escape(entry.id)}" aria-expanded="${open}"><span data-preset-title="prompt:${escape(entry.id)}">${escape(entry.name || '未命名条目')}</span>${locked ? '<small class="console-badge">固定</small>' : ''}<small class="console-snippet">${escape(entrySnippet(entry.content))}</small></button>
+          </div>
+          ${open ? `<div class="console-entry-detail">${promptEditor(entry, 10)}
+            <div class="console-entry-tools"><label class="config-field"><span>所属分类</span><select data-entry-group="${escape(entry.id)}">${options(groupOptions, groups.find(group => group.itemIds.includes(entry.id))?.id ?? UNGROUPED_ID)}</select></label>
+            <button type="button" class="text-button worldbook-danger" data-model-action="remove-entry" data-preset-key="prompt:${escape(entry.id)}">删除条目</button></div></div>` : ''}
+        </li>`;
+      }).join('')}${rows.length ? '' : '<li class="config-status">这个分类里还没有条目。</li>'}</ul>`;
+  return `<div class="preset-console" data-preset-groups>
+    <div class="console-schemes">
+      <label class="config-field"><span>方案 · 一键切换</span><select data-scheme-select><option value="">${matching ? `当前：${escape(matching.name)}` : settings.schemes.length ? '选一套方案…' : '还没有方案'}</option>${settings.schemes.map(item => `<option value="${escape(item.id)}"${item.id === scheme?.id ? ' selected' : ''}>${escape(item.name)}${item === matching ? ' ✓' : ''}</option>`).join('')}</select></label>
+      <label class="config-field"><span>把现在的开关存成方案</span><input type="text" data-scheme-name value="${escape(state.schemeName ?? '')}" maxlength="128" placeholder="方案名"></label>
+      <button type="button" class="text-button" data-model-action="save-scheme">存为方案</button>
+      ${scheme ? `<button type="button" class="text-button worldbook-danger" data-model-action="delete-scheme" data-scheme-id="${escape(scheme.id)}">删除「${escape(scheme.name)}」</button>` : ''}
+      ${scheme?.description ? `<p class="config-status">${escape(scheme.description)}</p>` : ''}
+    </div>
+    <nav class="console-tabs" aria-label="预设分类">
+      ${tabs.map(item => {
+        const on = item.ids.filter(id => byId.get(id)?.enabled).length;
+        const isRadio = item.group ? isRadioGroup(item.group) : false;
+        return tabButton(item.id, item.name, isRadio ? '单选' : `${on}/${item.ids.length}`, item.group && isArchiveGroup(item.group) ? ' is-archive' : '');
+      }).join('')}
+      ${tabButton(WORLDBOOK_TAB, '世界书', `${mounted} 条`, ' is-worldbook')}
+      <button type="button" class="console-tab console-add" data-model-action="add-group" title="新建分类">＋ 分类</button>
+    </nav>
+    <div class="console-body">${body}</div>
+  </div>`;
+}
+
 export function modelChoicesView(settings: ModelSettings, query = ''): string {
   const search = query.trim().toLowerCase();
   const models = settings.models.filter(model => !search || model.toLowerCase().includes(search));
@@ -244,7 +331,8 @@ export function modelSettingsView(settings: ModelSettings, state: ModelViewState
           <p class="config-status" data-model-status role="status">${state.saving ? '正在存进去…' : state.saved ? getHostStore() ? '已经自动存进 TT 扩展数据了。' : '已经自动存在这台浏览器里了。' : ''}</p>
         </div>
       </div>
-      <div class="preset-workspace" data-preset-workspace>${presetWorkspaceView(settings, state)}</div>
+      <div class="preset-layout-line"><button type="button" class="text-button" data-model-action="toggle-preset-layout">${state.layout === 'order' ? '切换到分类视图' : '切换到编排视图'}</button><span class="config-status">${state.layout === 'order' ? '按发送顺序排条目、挂功能层。' : '按分类开关条目，点条目名展开名称和内容；排顺序请切到编排视图。'}</span></div>
+      ${state.layout === 'order' ? `<div class="preset-workspace" data-preset-workspace>${presetWorkspaceView(settings, state)}</div>` : presetGroupsView(settings, state)}
       <details class="prompt-section format-reference">
         <summary><span>预设变量 · setvar / getvar</span></summary>
         <p class="config-status">可以在格式条目里写 {{getvar::生图数量要求}}，另开一条写 {{setvar::生图数量要求::3}} 来定死数量，写成多行规则也行。</p>

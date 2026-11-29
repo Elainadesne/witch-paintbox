@@ -1,7 +1,7 @@
 import { checkWorldbookLinks, modelAttachments } from './config-archive.js';
 import { defaultImageSettings, IMAGE_PROVIDERS, imageProviderName, loadAllImageSettings, saveAllImageSettings } from './image-settings.js';
 import { defaultModelSettings, loadAllModelSettings, modelPresetSettings, modelSharedSettings, saveAllModelSettings } from './model-settings.js';
-import { loadAnchors, replaceAnchors } from './anchor-store.js';
+import { anchorScopesOverlap, loadAnchors, replaceAnchors } from './anchor-store.js';
 import { loadSharedOutfits, replaceSharedOutfits } from './shared-outfit-store.js';
 import { loadWorldbookArchive, replaceWorldbookArchive } from './worldbook-source.js';
 import { defaultSettings, readSettings, saveSettings } from './settings.js';
@@ -86,8 +86,8 @@ function mergeArtists(settings, incoming, mode) {
     return `${imageProviderName(settings.provider)}：${tallyText(tally, mode)}；画风输入框里${prompts ? '换成了文件里的内容' : '留着本地原本的'}`;
 }
 function presetFields(preset) {
-    const { head, tail, enabledLayers, presetName, promptOrder } = preset;
-    return { head, tail, enabledLayers, presetName, promptOrder };
+    const { head, tail, enabledLayers, presetName, promptOrder, groups, schemes } = preset;
+    return { head, tail, enabledLayers, presetName, promptOrder, groups, schemes };
 }
 /** Mounts stay with the worldbook section; a preset only carries its own entries and order. */
 function mergePreset(model, provider, incoming, mode) {
@@ -149,14 +149,15 @@ function mergeAnchors(config, incoming, mode) {
     let blocked = 0;
     for (const anchor of incoming) {
         const terms = new Set([anchor.name, ...anchor.aliases]);
-        const owners = items.filter(item => [item.name, ...item.aliases].some(term => terms.has(term)));
+        // Names only clash where both characters can be seen at once (same card, or either is global).
+        const owners = items.filter(item => anchorScopesOverlap(item.scope, anchor.scope) && [item.name, ...item.aliases].some(term => terms.has(term)));
         if (!owners.length) {
             const id = taken.has(anchor.id) ? newId(taken) : anchor.id;
             taken.add(id);
             items.push({ ...anchor, id });
             tally.added++;
         }
-        else if (owners.length === 1 && owners[0].name === anchor.name) {
+        else if (owners.length === 1 && owners[0].name === anchor.name && owners[0].scope === anchor.scope) {
             if (mode === 'skip') {
                 tally.skipped++;
                 continue;

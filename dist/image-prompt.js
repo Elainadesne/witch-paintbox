@@ -1,5 +1,4 @@
-import { loadAnchors } from './anchor-store.js';
-import { resolveAnchorPromptFields } from './anchor-resolver.js';
+import { loadActiveAnchors, resolveAnchorPromptFields } from './anchor-resolver.js';
 import { loadSharedOutfits } from './shared-outfit-store.js';
 /** Delimiters belong to the source protocol, never to tags expanded from storage. */
 function separators(source) {
@@ -78,7 +77,7 @@ function parseScene(source, characterLimit) {
 export async function prepareImagePrompt(scene, globalNegative, artistPositive = '', characterLimit = 22) {
     const parsed = parseScene(scene, characterLimit);
     const positives = [parsed.positive, ...parsed.characters.map(character => character.positive)];
-    const anchors = positives.some(prompt => /[\p{Script=Han}@]/u.test(prompt)) ? await loadAnchors() : [];
+    const anchors = positives.some(prompt => /[\p{Script=Han}@]/u.test(prompt)) ? await loadActiveAnchors() : [];
     const outfits = positives.some(prompt => prompt.includes('#')) ? loadSharedOutfits() : [];
     const expand = (positive) => resolveAnchorPromptFields(positive, anchors, outfits);
     const expanded = expand(parsed.positive);

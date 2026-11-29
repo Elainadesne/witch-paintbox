@@ -1,7 +1,7 @@
 import { checkWorldbookLinks, modelAttachments, type ParsedArchive } from './config-archive.js';
 import { defaultImageSettings, IMAGE_PROVIDERS, imageProviderName, loadAllImageSettings, saveAllImageSettings, type AllImageSettings, type ImageProvider, type ImageSettings } from './image-settings.js';
 import { defaultModelSettings, loadAllModelSettings, modelPresetSettings, modelSharedSettings, saveAllModelSettings, type AllModelSettings, type ModelPresetSettings, type ModelSettings, type ModelSharedSettings } from './model-settings.js';
-import { loadAnchors, replaceAnchors, type CharacterAnchor } from './anchor-store.js';
+import { anchorScopesOverlap, loadAnchors, replaceAnchors, type CharacterAnchor } from './anchor-store.js';
 import { loadSharedOutfits, replaceSharedOutfits, type SharedOutfit } from './shared-outfit-store.js';
 import { loadWorldbookArchive, replaceWorldbookArchive, type StoredWorldbook } from './worldbook-source.js';
 import { defaultSettings, readSettings, saveSettings, type Settings, type TavernContext } from './settings.js';
@@ -97,8 +97,8 @@ function mergeArtists(settings: ImageSettings, incoming: ArtistFields, mode: Imp
 }
 
 function presetFields(preset: ModelPresetSettings): PresetFields {
-  const { head, tail, enabledLayers, presetName, promptOrder } = preset;
-  return { head, tail, enabledLayers, presetName, promptOrder };
+  const { head, tail, enabledLayers, presetName, promptOrder, groups, schemes } = preset;
+  return { head, tail, enabledLayers, presetName, promptOrder, groups, schemes };
 }
 
 /** Mounts stay with the worldbook section; a preset only carries its own entries and order. */
@@ -148,11 +148,12 @@ function mergeAnchors(config: LocalConfig, incoming: CharacterAnchor[], mode: Im
   let blocked = 0;
   for (const anchor of incoming) {
     const terms = new Set([anchor.name, ...anchor.aliases]);
-    const owners = items.filter(item => [item.name, ...item.aliases].some(term => terms.has(term)));
+    // Names only clash where both characters can be seen at once (same card, or either is global).
+    const owners = items.filter(item => anchorScopesOverlap(item.scope, anchor.scope) && [item.name, ...item.aliases].some(term => terms.has(term)));
     if (!owners.length) {
       const id = taken.has(anchor.id) ? newId(taken) : anchor.id;
       taken.add(id); items.push({ ...anchor, id }); tally.added++;
-    } else if (owners.length === 1 && owners[0].name === anchor.name) {
+    } else if (owners.length === 1 && owners[0].name === anchor.name && owners[0].scope === anchor.scope) {
       if (mode === 'skip') { tally.skipped++; continue; }
       items[items.indexOf(owners[0])] = { ...anchor, id: owners[0].id, portrait: anchor.portrait ?? owners[0].portrait };
       tally.replaced++;

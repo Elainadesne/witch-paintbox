@@ -22,6 +22,7 @@ export function defaultImageSettings(provider = 'novelai') {
         negative: '',
         artists: [],
         activeArtistId: '',
+        referenceImages: true,
     };
 }
 function invalid() {
@@ -147,6 +148,8 @@ export function validateImageSettings(value) {
         negative: text(source.negative),
         artists,
         activeArtistId: selectedId(source.activeArtistId, artists),
+        // Settings saved before reference pictures existed start with them on.
+        referenceImages: source.referenceImages === undefined ? true : boolean(source.referenceImages),
     };
 }
 function sameConnection(left, right) {

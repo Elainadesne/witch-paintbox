@@ -31,6 +31,8 @@ export interface Settings {
   paintboxTheme: PaintboxTheme;
   /** 这些标签包住的内容不参与配图：指定插图里不可选，AI 生图也不会插在里面 */
   excludedTags: string[];
+  /** 预设显示排版：分类开关台或发送顺序编排 */
+  presetLayout: 'groups' | 'order';
 }
 
 export const DEFAULT_EXCLUDED_TAGS: readonly string[] = ['think', 'thinking', 'UpdateVariable'];
@@ -66,7 +68,7 @@ export interface TavernContext {
 
 export function defaultSettings(): Settings {
   return { rememberPage: false, rememberPosition: true, lastPage: 'guide', position: null,
-    imageRetentionDays: 0, autoProcessReplies: false, autoGenerateImages: false, autoImageDelay: 1, imageConcurrency: 1, petLines: true, petMotion: true, petScale: 1, petAway: false, petPlacement: null, paintboxTheme: 'auto', excludedTags: [...DEFAULT_EXCLUDED_TAGS] };
+    imageRetentionDays: 0, autoProcessReplies: false, autoGenerateImages: false, autoImageDelay: 1, imageConcurrency: 1, petLines: true, petMotion: true, petScale: 1, petAway: false, petPlacement: null, paintboxTheme: 'auto', excludedTags: [...DEFAULT_EXCLUDED_TAGS], presetLayout: 'groups' };
 }
 
 export const MAX_AUTO_IMAGE_DELAY = 60;
@@ -126,6 +128,7 @@ export function readSettings(context: TavernContext): Settings {
   settings.petPlacement = readPetPlacement(saved.petPlacement);
   if (isPaintboxTheme(saved.paintboxTheme)) settings.paintboxTheme = saved.paintboxTheme;
   settings.excludedTags = readExcludedTags(saved.excludedTags) ?? settings.excludedTags;
+  if (saved.presetLayout === 'groups' || saved.presetLayout === 'order') settings.presetLayout = saved.presetLayout;
   if (isPageId(saved.lastPage)) settings.lastPage = saved.lastPage;
   if (saved.position && Number.isFinite(saved.position.x) && Number.isFinite(saved.position.y)) {
     settings.position = { x: saved.position.x, y: saved.position.y };
@@ -149,6 +152,13 @@ export function saveExcludedTags(tags: readonly string[]): string[] {
   settings.excludedTags = next;
   saveSettings(context, settings);
   return next;
+}
+
+export function savePresetLayout(layout: Settings['presetLayout']): void {
+  const host = (globalThis as typeof globalThis & { SillyTavern?: { getContext(): TavernContext } }).SillyTavern;
+  if (!host) return;
+  const context = host.getContext();
+  saveSettings(context, { ...readSettings(context), presetLayout: layout });
 }
 
 export function currentPreferences(): Settings {

@@ -437,7 +437,7 @@ export function bindChatImages(signal) {
                         ? `已保存 ${history.length} 张图片 · 点击查看历史`
                         : '这一楼缺少唯一时间标记，图只临时挂在页面上，喜欢记得先点下载保存。';
                     if (!controls.signal.aborted)
-                        status.textContent = saved;
+                        status.textContent = result.referenceNote ? `${saved} · ${result.referenceNote}` : saved;
                     emitPetEvent({ type: 'history', id: pet, saved: true, pageOnly: !historyKey, message: saved });
                 }
                 catch (error) {

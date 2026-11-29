@@ -1,5 +1,4 @@
-import { loadAnchors } from './anchor-store.js';
-import { resolveAnchorPromptFields } from './anchor-resolver.js';
+import { loadActiveAnchors, resolveAnchorPromptFields } from './anchor-resolver.js';
 import { loadSharedOutfits } from './shared-outfit-store.js';
 
 export interface CharacterPrompt {
@@ -76,7 +75,7 @@ function parseScene(source: string, characterLimit: number): { positive: string;
 export async function prepareImagePrompt(scene: string, globalNegative: string, artistPositive = '', characterLimit = 22): Promise<PreparedImagePrompt> {
   const parsed = parseScene(scene, characterLimit);
   const positives = [parsed.positive, ...parsed.characters.map(character => character.positive)];
-  const anchors = positives.some(prompt => /[\p{Script=Han}@]/u.test(prompt)) ? await loadAnchors() : [];
+  const anchors = positives.some(prompt => /[\p{Script=Han}@]/u.test(prompt)) ? await loadActiveAnchors() : [];
   const outfits = positives.some(prompt => prompt.includes('#')) ? loadSharedOutfits() : [];
   const expand = (positive: string) => resolveAnchorPromptFields(positive, anchors, outfits);
   const expanded = expand(parsed.positive);

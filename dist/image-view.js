@@ -172,6 +172,8 @@ export function imageSettingsView(settings, state) {
           </div>
         </div>
       </details>`}
+      ${natural ? `<div class="parameter-toggles reference-toggle"><label><input type="checkbox" data-field="referenceImages"${settings.referenceImages ? ' checked' : ''}>发送角色参考图</label></div>
+      <p class="config-status">提示词里点到的角色存了角色图（或那套衣服配了图），就一起发过去当参考。官方文档写的上限：Gemini 3 Pro 5 张、3.1 Flash 4 张、Grok 5 张；GPT 这边画匣最多带 8 张。中转站不收图就关掉这个开关；开着被拒时会直接报错，不会悄悄改成纯文字画。</p>` : ''}
       <p class="config-status" data-settings-status role="status"></p>
     </section>
 

@@ -77,6 +77,11 @@ function preferences(value) {
             throw new Error('画匣色调的选项值不对。');
         optional.paintboxTheme = source.paintboxTheme;
     }
+    if (source.presetLayout !== undefined) {
+        if (source.presetLayout !== 'groups' && source.presetLayout !== 'order')
+            throw new Error('预设显示排版的选项值不对。');
+        optional.presetLayout = source.presetLayout;
+    }
     if (source.petPlacement !== undefined)
         optional.petPlacement = readPetPlacement(source.petPlacement);
     if (source.petScale !== undefined) {
@@ -100,12 +105,14 @@ function artistSettings(value, provider) {
     return { artists: validated.artists, positive: validated.positive, negative: validated.negative, activeArtistId: validated.activeArtistId };
 }
 function selectPreset(settings) {
-    const { presetName, head, tail, promptOrder, enabledLayers, parseImageMarkers, hideImageContext } = settings;
-    return { presetName, head, tail, promptOrder, enabledLayers, parseImageMarkers, hideImageContext };
+    const { presetName, head, tail, promptOrder, enabledLayers, parseImageMarkers, hideImageContext, groups, schemes } = settings;
+    return { presetName, head, tail, promptOrder, enabledLayers, parseImageMarkers, hideImageContext, groups, schemes };
 }
 function presetSettings(value, provider) {
     const source = object(value, '预设');
-    fields(source, ['presetName', 'head', 'tail', 'promptOrder', 'enabledLayers', 'parseImageMarkers', 'hideImageContext'], '预设');
+    // Groups and schemes arrived later; older exports simply lack them.
+    const optional = ['groups', 'schemes'].filter(name => Object.hasOwn(source, name));
+    fields(source, ['presetName', 'head', 'tail', 'promptOrder', 'enabledLayers', 'parseImageMarkers', 'hideImageContext', ...optional], '预设');
     return selectPreset(validateModelSettings({ ...defaultModelSettings(provider), ...source }));
 }
 export function modelAttachments(model) {
@@ -172,7 +179,12 @@ function anchors(value) {
         throw new Error('角色锚定列表不对（或者数量太夸张了）。');
     return validateAnchorLibrary(value.map(raw => {
         const item = object(raw, '角色锚定');
-        return { ...item, portrait: decodePortrait(item.portrait) };
+        // Older files carry outfits without pictures.
+        const outfits = Array.isArray(item.outfits) ? item.outfits.map(outfit => {
+            const entry = object(outfit, '服装');
+            return { ...entry, image: entry.image === undefined ? null : decodePortrait(entry.image) };
+        }) : item.outfits;
+        return { ...item, outfits, portrait: decodePortrait(item.portrait) };
     }));
 }
 export function checkWorldbookLinks(attachments, books) {
@@ -310,8 +322,12 @@ export async function exportArchive(kind, includeKeys, context) {
             model.api.url = '';
         }
         const portable = [];
-        for (const character of characters)
-            portable.push({ ...character, portrait: await encodePortrait(character.portrait) });
+        for (const character of characters) {
+            const outfits = [];
+            for (const outfit of character.outfits)
+                outfits.push({ ...outfit, image: await encodePortrait(outfit.image) });
+            portable.push({ ...character, outfits, portrait: await encodePortrait(character.portrait) });
+        }
         data = { image, model, preferences: readSettings(context), anchors: portable, sharedOutfits: loadSharedOutfits(), worldbooks };
     }
     const blob = new Blob([JSON.stringify({ ...envelope, data }, null, 2)], { type: 'application/json' });

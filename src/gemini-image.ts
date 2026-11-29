@@ -3,8 +3,9 @@ import { queueImageGeneration, type ImageGenerationProgress } from './image-queu
 import type { ImageConnection } from './novelai.js';
 import { readRasterImage } from './raster-image.js';
 import {
-  fail, imageBytes, MAX_JSON_BYTES, object, postImagesGeneration, readJson, validateOpenAIImageConnection, withRequest,
+  fail, imageBytes, imagesEditsForm, imagesEditsUrl, MAX_JSON_BYTES, object, postImagesGeneration, readJson, validateOpenAIImageConnection, withRequest,
 } from './openai-image.js';
+import type { PreparedReference } from './reference-images.js';
 import { geminiFixedTier, ratioToOpenAISize, validateGeminiImageParameters, type GeminiImageParameters } from './aspect-image.js';
 
 const GEMINI_ORIGIN = 'https://generativelanguage.googleapis.com';
@@ -52,19 +53,19 @@ export function geminiEndpoint(connection: ImageConnection, params: GeminiImageP
   return url.href;
 }
 
-export function geminiRequestBody(params: GeminiImageParameters, prompt: string): Record<string, unknown> {
+export function geminiRequestBody(params: GeminiImageParameters, prompt: string, references: readonly PreparedReference[] = []): Record<string, unknown> {
   const tier = geminiFixedTier(params.model);
   const size = tier === 'omit' ? undefined : tier ?? params.imageSize;
   if (params.protocol === 'interactions') {
     return {
       model: params.model.trim().replace(/^models\//, ''),
-      input: [{ type: 'text', text: prompt }],
+      input: [{ type: 'text', text: prompt }, ...references.map(reference => ({ type: 'image', data: reference.base64, mime_type: reference.mimeType }))],
       response_format: { type: 'image', aspect_ratio: params.aspectRatio, ...(size ? { image_size: size } : {}) },
     };
   }
   if (params.protocol === 'generateContent') {
     return {
-      contents: [{ role: 'user', parts: [{ text: prompt }] }],
+      contents: [{ role: 'user', parts: [{ text: prompt }, ...references.map(reference => ({ inlineData: { mimeType: reference.mimeType, data: reference.base64 } }))] }],
       generationConfig: { responseModalities: ['IMAGE'], imageConfig: { aspectRatio: params.aspectRatio, ...(size ? { imageSize: size } : {}) } },
     };
   }
@@ -108,6 +109,7 @@ export async function generateGeminiImage(
   prompt: string,
   signal: AbortSignal,
   onProgress?: (progress: ImageGenerationProgress) => void,
+  references: readonly PreparedReference[] = [],
 ): Promise<{ blob: Blob; parameters: GeminiImageParameters; width: number; height: number }> {
   signal.throwIfAborted();
   if (!connection || !['official', 'custom'].includes(connection.channel)) fail('先选一下用官方渠道还是自定义接口。', 'setup');
@@ -117,7 +119,10 @@ export async function generateGeminiImage(
   if (params.protocol === 'openai') {
     if (connection.channel === 'official') fail('Google 官方接口不走 OpenAI 兼容格式出图，把协议换成 Interactions 或 generateContent 吧。', 'setup');
     const configured = validateOpenAIImageConnection(connection);
-    const image = await postImagesGeneration(configured, geminiRequestBody(params, prompt), signal, onProgress);
+    const body = geminiRequestBody(params, prompt);
+    const image = references.length
+      ? await postImagesGeneration(configured, imagesEditsForm(body, references), signal, onProgress, imagesEditsUrl(configured))
+      : await postImagesGeneration(configured, body, signal, onProgress);
     return { blob: image.blob, parameters: params, width: image.width, height: image.height };
   }
   const key = cleanKey(connection);
@@ -125,7 +130,7 @@ export async function generateGeminiImage(
   const headers: Record<string, string> = { 'x-goog-api-key': key, 'Content-Type': 'application/json', Accept: 'application/json' };
   // Relays usually accept a bearer token; Google's own endpoint only needs x-goog-api-key.
   if (connection.channel === 'custom') headers.Authorization = `Bearer ${key}`;
-  const body = JSON.stringify(geminiRequestBody(params, prompt));
+  const body = JSON.stringify(geminiRequestBody(params, prompt, references));
   return queueImageGeneration(() => withRequest(signal, 300_000, async requestSignal => {
     const response = await fetch(url, {
       method: 'POST', headers, body, signal: requestSignal, mode: 'cors', credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer',

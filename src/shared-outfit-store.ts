@@ -2,7 +2,7 @@ import { createSettingsStorage } from './host-settings.js';
 import { getHostStore } from './host-storage.js';
 import { ANCHOR_NAME_LIMIT, ANCHOR_TAG_LIMIT, type AnchorOutfit } from './anchor-store.js';
 
-export type SharedOutfit = AnchorOutfit;
+export type SharedOutfit = Omit<AnchorOutfit, 'image'>;
 
 const storageKey = 'witch-paintbox.shared-outfits.v1';
 const listeners = new Set<() => void>();

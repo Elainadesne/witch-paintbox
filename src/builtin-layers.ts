@@ -1,4 +1,4 @@
-import { loadAnchors } from './anchor-store.js';
+import { loadActiveAnchors } from './anchor-resolver.js';
 import { formatAnchorCatalog } from './anchor-catalog.js';
 import { loadSharedOutfits } from './shared-outfit-store.js';
 import { registerFeatureLayer } from './feature-layers.js';
@@ -31,7 +31,7 @@ export function registerBuiltinLayers(): () => void {
       id: 'anchors', title: '标签锚定',
       async messages(context) {
         const sharedOutfits = loadSharedOutfits();
-        const anchors = await loadAnchors();
+        const anchors = await loadActiveAnchors();
         context.signal?.throwIfAborted();
         const content = formatAnchorCatalog(anchors, sharedOutfits);
         return content ? [{ role: 'system', content }] : [];

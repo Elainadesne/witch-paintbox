@@ -1,6 +1,7 @@
 import type { ImageSettings } from './image-settings.js';
 import { prepareImagePrompt, type CharacterPrompt, type PreparedImagePrompt } from './image-prompt.js';
 import { resolveStoredAnchorPromptFields } from './anchor-resolver.js';
+import { prepareReferences, referenceImageLimit, referenceNote, type PreparedReference } from './reference-images.js';
 import { generateImage, lockMediumEffort, type ImageParameters } from './novelai.js';
 import { generateOpenAIImage, type OpenAIImageParameters } from './openai-image.js';
 import { generateGeminiImage } from './gemini-image.js';
@@ -36,6 +37,14 @@ interface ImageResult {
   positive: string;
   negative: string;
   characters: CharacterPrompt[];
+  /** Which character pictures went along, and which did not fit; empty when none. */
+  referenceNote?: string;
+}
+
+/** A natural-language prompt plus the character pictures resolved for it. */
+export interface ReferencedPrompt extends PreparedImagePrompt {
+  references?: readonly PreparedReference[];
+  referenceNote?: string;
 }
 
 export type ConfiguredImageResult = ImageResult & (
@@ -48,19 +57,21 @@ export type ConfiguredImageResult = ImageResult & (
 /** Send already expanded fields without interpreting library text as source-protocol syntax. */
 export async function generatePreparedImage(
   settings: ImageSettings,
-  prompt: PreparedImagePrompt,
+  prompt: ReferencedPrompt,
   signal: AbortSignal,
   onProgress?: (progress: ImageGenerationProgress) => void,
 ): Promise<ConfiguredImageResult> {
   signal.throwIfAborted();
   const connection = { ...settings.connection };
+  const references = prompt.references ?? [];
+  const note = prompt.referenceNote ? { referenceNote: prompt.referenceNote } : {};
   if (settings.provider === 'openai') {
     const parameters = { ...settings.openaiParameters };
     if (prompt.negative.trim()) throw withFault(new Error('GPT 生图没有独立负面栏，先把这边配置里的负面词清空再画吧。'), 'setup');
     if (prompt.characters.length) throw withFault(new Error('GPT 用不了 NAI 那套角色分栏写法，直接把画面写进普通正面词就行。'), 'setup');
     const positive = prompt.positive;
-    const result = await generateOpenAIImage(connection, parameters, positive, signal, onProgress);
-    return { ...result, provider: 'openai', positive, negative: '', characters: [] };
+    const result = await generateOpenAIImage(connection, parameters, positive, signal, onProgress, references);
+    return { ...result, provider: 'openai', positive, negative: '', characters: [], ...note };
   }
   if (settings.provider === 'gemini' || settings.provider === 'grok') {
     const name = imageProviderName(settings.provider);
@@ -68,11 +79,11 @@ export async function generatePreparedImage(
     if (prompt.characters.length) throw withFault(new Error(`${name} 用不了 NAI 那套角色分栏写法，直接把画面写进普通正面词就行。`), 'setup');
     const positive = prompt.positive;
     if (settings.provider === 'gemini') {
-      const result = await generateGeminiImage(connection, { ...settings.geminiParameters }, positive, signal, onProgress);
-      return { blob: result.blob, provider: 'gemini', parameters: { ...result.parameters, width: result.width, height: result.height }, positive, negative: '', characters: [] };
+      const result = await generateGeminiImage(connection, { ...settings.geminiParameters }, positive, signal, onProgress, references);
+      return { blob: result.blob, provider: 'gemini', parameters: { ...result.parameters, width: result.width, height: result.height }, positive, negative: '', characters: [], ...note };
     }
-    const result = await generateGrokImage(connection, { ...settings.grokParameters }, positive, signal, onProgress);
-    return { blob: result.blob, provider: 'grok', parameters: { ...result.parameters, width: result.width, height: result.height }, positive, negative: '', characters: [] };
+    const result = await generateGrokImage(connection, { ...settings.grokParameters }, positive, signal, onProgress, references);
+    return { blob: result.blob, provider: 'grok', parameters: { ...result.parameters, width: result.width, height: result.height }, positive, negative: '', characters: [], ...note };
   }
   if (settings.provider && settings.provider !== 'novelai') throw withFault(new Error('当前选的这个生图服务还没接通呢。'), 'setup');
   const locked = lockMediumEffort({ ...settings.parameters },
@@ -98,16 +109,21 @@ export async function generateConfiguredImage(
   const snapshot = { ...settings, connection: { ...settings.connection },
     parameters: { ...settings.parameters }, openaiParameters: { ...settings.openaiParameters },
     geminiParameters: { ...settings.geminiParameters }, grokParameters: { ...settings.grokParameters } };
-  let prompt: PreparedImagePrompt;
+  let prompt: ReferencedPrompt;
   if (isNaturalLanguageProvider(snapshot.provider)) {
     const name = imageProviderName(snapshot.provider);
     if (snapshot.negative.trim()) throw withFault(new Error(`${name} 生图没有独立负面栏，先把负面词清空再画。`), 'setup');
+    const model = snapshot.provider === 'openai' ? snapshot.openaiParameters.model
+      : snapshot.provider === 'gemini' ? snapshot.geminiParameters.model : snapshot.grokParameters.model;
     // No NAI column parsing, weight conversion, or hidden instructions are added to a natural-language prompt.
-    const expanded = await resolveStoredAnchorPromptFields(scene);
+    const expanded = await resolveStoredAnchorPromptFields(scene, { pictures: snapshot.referenceImages ? referenceImageLimit(snapshot.provider, model) : 0 });
     if (expanded.negative.trim()) {
       throw withFault(new Error(`${name} 不吃角色自己的负面词，把那个角色的负面栏清空，或者切回 NAI 来画。`), 'setup');
     }
-    prompt = { positive: [expanded.positive, artistPositive].filter(value => value.trim()).join(', '), negative: '', characters: [] };
+    // Shrink before queueing so encoding never holds the shared image queue.
+    const references = await prepareReferences(expanded.references, signal);
+    prompt = { positive: [expanded.positive, artistPositive].filter(value => value.trim()).join(', '), negative: '', characters: [],
+      references, referenceNote: referenceNote(references, expanded.skipped) };
   } else {
     const model = snapshot.parameters.model;
     const characterLimit = model === 'nai-diffusion-3' ? 0 : model.startsWith('nai-diffusion-5') ? 22 : 6;

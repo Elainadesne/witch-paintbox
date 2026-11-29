@@ -1,6 +1,7 @@
 import { createSettingsStorage } from './host-settings.js';
 import { IMAGE_PROVIDERS, loadImageSettings, type ImageProvider } from './image-settings.js';
 import type { ModelApiSettings, ModelMessage } from './model-types.js';
+import { validatePresetGroups, validatePresetSchemes, type PresetGroup, type PresetScheme } from './preset-groups.js';
 import { applyImageSizeMode, normalizeSizeProtocolEntries, sameSizeProtocolEntries, selectImageSizeMode, type ImageSizeSelection } from './image-size-mode.js';
 
 export const MAX_PRESET_ENTRIES = 10_000;
@@ -24,10 +25,13 @@ export interface ModelSettings extends ModelApiSettings {
   promptOrder: string[];
   worldbookSource: 'uploads';
   worldbooks: { name: string; entries: string[] }[];
+  /** Author/player panel layout; empty means group by separator entries. */
+  groups: PresetGroup[];
+  schemes: PresetScheme[];
 }
 
 export type ModelPresetSettings = Pick<ModelSettings,
-  'head' | 'tail' | 'enabledLayers' | 'presetName' | 'promptOrder' | 'worldbookSource' | 'worldbooks'>;
+  'head' | 'tail' | 'enabledLayers' | 'presetName' | 'promptOrder' | 'worldbookSource' | 'worldbooks' | 'groups' | 'schemes'>;
 export type ModelSharedSettings = ModelApiSettings & Pick<ModelSettings, 'models' | 'parseImageMarkers' | 'hideImageContext'>;
 export interface AllModelSettings {
   version: 2;
@@ -47,7 +51,7 @@ export function defaultModelSettings(presetProvider: ImageProvider = 'novelai'):
     presetProvider, mode: 'tavern', url: '', key: '', model: '', models: [],
     maxTokens: 2048, temperature: 1, transport: 'compatible',
     head: [], tail: [], enabledLayers: [...builtinLayerIds], presetName: '', parseImageMarkers: true,
-    hideImageContext: true, promptOrder: createPromptOrder([], []), worldbookSource: 'uploads', worldbooks: [],
+    hideImageContext: true, promptOrder: createPromptOrder([], []), worldbookSource: 'uploads', worldbooks: [], groups: [], schemes: [],
   };
 }
 
@@ -128,13 +132,18 @@ export function validateModelSettings(value: unknown): ModelSettings {
     return { name, entries: stringList(book.entries, 10_000) };
   });
   if (new Set(worldbooks.map(book => book.name)).size !== worldbooks.length) invalid();
+  // Removed entries simply drop out of their groups and schemes.
+  const ids = new Set(all.map(entry => entry.id));
+  const groups = validatePresetGroups(source.groups, MAX_PRESET_ENTRIES).map(group => ({ ...group, itemIds: group.itemIds.filter(id => ids.has(id)) }));
+  const schemes = validatePresetSchemes(source.schemes, MAX_PRESET_ENTRIES).map(scheme => ({ ...scheme,
+    enabledMap: Object.fromEntries(Object.entries(scheme.enabledMap).filter(([id]) => ids.has(id))) }));
   return normalizeSizeProtocolEntries<ModelSettings>({
     presetProvider: (source.presetProvider as ImageProvider | undefined) ?? 'novelai',
     mode: source.mode, url: text(source.url, 8192), key: text(source.key, 16_384),
     model: text(source.model, 512), models: stringList(source.models, 10_000),
     maxTokens: number(source.maxTokens, 1, 65_536, true), temperature: number(source.temperature, 0, 2),
     transport: source.transport, head, tail,
-    enabledLayers, promptOrder, worldbookSource: 'uploads', worldbooks,
+    enabledLayers, promptOrder, worldbookSource: 'uploads', worldbooks, groups, schemes,
     presetName: source.presetName === undefined ? '' : text(source.presetName, 256),
     parseImageMarkers: source.parseImageMarkers === undefined ? true : source.parseImageMarkers,
     hideImageContext: source.hideImageContext === undefined ? true : source.hideImageContext,
@@ -142,8 +151,8 @@ export function validateModelSettings(value: unknown): ModelSettings {
 }
 
 export function modelPresetSettings(settings: ModelSettings): ModelPresetSettings {
-  const { head, tail, enabledLayers, presetName, promptOrder, worldbookSource, worldbooks } = settings;
-  return structuredClone({ head, tail, enabledLayers, presetName, promptOrder, worldbookSource, worldbooks });
+  const { head, tail, enabledLayers, presetName, promptOrder, worldbookSource, worldbooks, groups, schemes } = settings;
+  return structuredClone({ head, tail, enabledLayers, presetName, promptOrder, worldbookSource, worldbooks, groups, schemes });
 }
 
 export function modelSharedSettings(settings: ModelSettings): ModelSharedSettings {

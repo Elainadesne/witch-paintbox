@@ -1,7 +1,7 @@
-import { loadAnchors, saveAnchor, deleteAnchor, onAnchorsChanged, newAnchorId, ANCHOR_NAME_LIMIT, ANCHOR_ALIAS_LIMIT, ANCHOR_TAG_LIMIT, ANCHOR_PORTRAIT_LIMIT, } from './anchor-store.js';
+import { loadAnchors, saveAnchor, deleteAnchor, onAnchorsChanged, newAnchorId, anchorsForScope, ANCHOR_NAME_LIMIT, ANCHOR_ALIAS_LIMIT, ANCHOR_TAG_LIMIT, ANCHOR_PORTRAIT_LIMIT, ANCHOR_GLOBAL_SCOPE, } from './anchor-store.js';
 import { getCurrentRoundImages } from './current-images.js';
 import { imageHistoryPositive, onImageHistoryChanged } from './image-history.js';
-import { watchChatRendering } from './chat-host.js';
+import { anchorScopes, imageChatContext, watchChatRendering } from './chat-host.js';
 import { imageProviderName, isNaturalLanguageProvider, loadImageSettings } from './image-settings.js';
 import { generatePreparedImage } from './image-provider.js';
 import { getHostStore } from './host-storage.js';
@@ -55,6 +55,7 @@ export class AnchorConfig {
     anchorsRequest = 0;
     tab = 'round';
     anchors = [];
+    filter = 'active';
     sharedOutfits = [];
     sharedOutfitsError = '';
     sharedDraft = null;
@@ -219,18 +220,29 @@ export class AnchorConfig {
         <span class="anchor-card-caption"><strong>${escape(item.summary)}</strong><span class="anchor-tag-excerpt">${escape(imageHistoryPositive(item.entry))}</span><span class="anchor-card-action">配置角色 →</span></span>
       </button>`).join('')}</div>`;
     }
+    scopeLabel(anchor) {
+        if (anchor.scope === ANCHOR_GLOBAL_SCOPE)
+            return '全局';
+        return imageChatContext()?.scope === anchor.scope ? '本卡' : anchor.scopeName || '其他角色卡';
+    }
     libraryView() {
-        return `<div class="anchor-toolbar"><p class="config-status">外貌和衣服分开存；启用标签锚定层时，角色名、别名和整套衣柜都会交给模型挑选。</p>
+        const context = imageChatContext();
+        const visible = this.filter === 'all' ? this.anchors
+            : this.filter === 'global' ? this.anchors.filter(anchor => anchor.scope === ANCHOR_GLOBAL_SCOPE)
+                : anchorsForScope(this.anchors, anchorScopes());
+        const filter = (value, label) => `<button type="button" data-anchor-filter="${value}" aria-pressed="${this.filter === value}">${label}</button>`;
+        return `<div class="anchor-toolbar"><p class="config-status">角色跟着角色卡走：只有当前卡的角色和标成「全局」的角色会被认出来、交给模型。常驻的角色在编辑页改成全局就行。</p>
       <button type="button" class="text-button" data-anchor-action="new">新建角色</button></div>
+      <nav class="anchor-tabs anchor-filter" aria-label="角色范围">${filter('active', context ? `当前可用 · ${escape(context.name)}` : '当前可用')}${filter('global', '全局')}${filter('all', '全部角色卡')}</nav>
       ${this.anchorsError ? `<p class="anchor-empty is-error" role="alert">${escape(this.anchorsError)}</p><button type="button" class="text-button" data-anchor-action="reload">重新读取</button>` : ''}
-      ${!this.anchors.length && !this.anchorsError ? '<p class="anchor-empty">还没有存过角色。可以去“本轮生图”里从画好的图挑，也可以直接新建一个。</p>' : ''}
-      <div class="anchor-library">${this.anchors.map(anchor => `<article class="anchor-record">
+      ${!visible.length && !this.anchorsError ? `<p class="anchor-empty">${this.anchors.length ? '这个范围里还没有角色。切到“全部角色卡”看看，或者新建一个。' : '还没有存过角色。可以去“本轮生图”里从画好的图挑，也可以直接新建一个。'}</p>` : ''}
+      <div class="anchor-library">${visible.map(anchor => `<article class="anchor-record">
         <button type="button" class="anchor-character" data-anchor-id="${escape(anchor.id)}">
           ${this.image(anchor.portrait, 'anchor-portrait')}
-          <span><strong>${escape(anchor.name)}</strong>${anchor.aliases.length ? `<span class="anchor-aliases">又称：${escape(anchor.aliases.join('、'))}</span>` : ''}<span class="anchor-tag-excerpt">${escape(anchor.appearance)}</span></span>
+          <span><strong>${escape(anchor.name)}</strong><span class="anchor-scope-badge${anchor.scope === ANCHOR_GLOBAL_SCOPE ? ' is-global' : ''}">${escape(this.scopeLabel(anchor))}</span>${anchor.aliases.length ? `<span class="anchor-aliases">又称：${escape(anchor.aliases.join('、'))}</span>` : ''}<span class="anchor-tag-excerpt">${escape(anchor.appearance)}</span></span>
           <span class="anchor-edit-label">编辑</span>
         </button>
-        <ul class="anchor-wardrobe">${anchor.outfits.map(outfit => `<li><button type="button" data-anchor-id="${escape(anchor.id)}" data-anchor-outfit="${escape(outfit.id)}"><span>${escape(outfit.name)}</span>${anchor.selectedOutfitId === outfit.id ? '<small>当前服装</small>' : ''}</button></li>`).join('')}
+        <ul class="anchor-wardrobe">${anchor.outfits.map(outfit => `<li><button type="button" data-anchor-id="${escape(anchor.id)}" data-anchor-outfit="${escape(outfit.id)}"><span>${escape(outfit.name)}</span>${outfit.image ? '<small>有图</small>' : ''}${anchor.selectedOutfitId === outfit.id ? '<small>当前服装</small>' : ''}</button></li>`).join('')}
           <li><button type="button" class="anchor-add-outfit" data-anchor-id="${escape(anchor.id)}" data-anchor-outfit="new">＋ 添加服装</button></li>
         </ul>
       </article>`).join('')}</div>`;
@@ -260,6 +272,16 @@ export class AnchorConfig {
         ${this.sharedDeleting ? '<div class="shared-outfit-delete-confirm" role="alert"><p>真要删掉这套通用服装？角色自己衣柜里的衣服不会受影响。</p><button type="button" class="text-button anchor-danger" data-anchor-action="confirm-delete-shared">确认删除</button><button type="button" class="text-button" data-anchor-action="cancel-delete-shared">取消</button></div>' : ''}
       </fieldset>`;
     }
+    scopeFieldView(draft) {
+        const context = imageChatContext();
+        const options = [{ value: ANCHOR_GLOBAL_SCOPE, label: '全局（所有角色卡都发）' }];
+        if (context)
+            options.push({ value: context.scope, label: `当前卡：${context.name}` });
+        if (draft.scope !== ANCHOR_GLOBAL_SCOPE && draft.scope !== context?.scope)
+            options.push({ value: draft.scope, label: `原来的卡：${draft.scopeName || '其他角色卡'}` });
+        return `<label class="config-field"><span>归属</span><select data-anchor-field="scope">${options.map(item => `<option value="${escape(item.value)}"${item.value === draft.scope ? ' selected' : ''}>${escape(item.label)}</option>`).join('')}</select></label>
+      <p class="config-status">归到某张卡的角色，只在这张卡（以及有它的群聊）里被认出来；全局角色到哪都在。</p>`;
+    }
     editorView() {
         const draft = this.draft;
         const exists = this.anchors.some(anchor => anchor.id === draft.id);
@@ -269,11 +291,16 @@ export class AnchorConfig {
           <div class="anchor-identity-fields"><label class="config-field"><span>角色中文名称</span><input type="text" data-anchor-field="name" value="${escape(draft.name)}" maxlength="${ANCHOR_NAME_LIMIT}" placeholder="例如：莎莉" autocomplete="off"></label>
             <label class="config-field"><span>别名与称呼</span><textarea rows="3" data-anchor-field="aliases" spellcheck="false" placeholder="每行一个，也可用逗号分隔" aria-describedby="anchor-aliases-hint">${escape(draft.aliases.join('\n'))}</textarea></label>
             <p class="config-status" id="anchor-aliases-hint">每个称呼里至少带一个汉字，最多填 ${ANCHOR_ALIAS_LIMIT} 个，用换行或中英文逗号隔开都行。写哪个称呼都能认出这个角色。</p>
+            ${this.scopeFieldView(draft)}
             <label class="config-field"><span>角色图</span><input type="file" accept="image/png,image/jpeg,image/webp" data-anchor-portrait></label>
             <div class="anchor-portrait-actions"><button type="button" class="text-button" data-anchor-action="generate-portrait"${this.portraitRequest ? ' disabled' : ''}>生成角色图</button><button type="button" class="text-button" data-anchor-action="cancel-portrait"${this.portraitRequest ? '' : ' hidden'}>取消</button></div>
             <p class="config-status anchor-portrait-hint">会直接套用你配好的生图参数和画师串；画满意了记得点下面的“保存角色”才会留下来。</p>
             <p class="config-status${this.portraitError ? ' is-error' : ''}" data-portrait-status role="status">${escape(this.portraitNotice)}</p>
             ${draft.portrait ? '<button type="button" class="text-button" data-anchor-action="remove-portrait">移除角色图</button>' : ''}
+            <label class="config-field"><span>有图时的发送方式（GPT / Gemini / Grok）</span><select data-anchor-field="referenceMode">
+              <option value="both"${draft.referenceMode === 'both' ? ' selected' : ''}>图 + 外貌文字一起发</option>
+              <option value="image"${draft.referenceMode === 'image' ? ' selected' : ''}>只发图，外貌文字换成角色名</option></select></label>
+            <p class="config-status">“只发图”时，带上图的那位只留名字；服装没单独配图的话衣服文字照发。NAI 不收参考图，永远发文字。</p>
           </div>
         </div>
         <label class="config-field"><span>固定外貌 · base</span><textarea rows="5" data-anchor-field="appearance" maxlength="${ANCHOR_TAG_LIMIT}" spellcheck="false">${escape(draft.appearance)}</textarea></label>
@@ -293,6 +320,10 @@ export class AnchorConfig {
             <summary>${escape(outfit.name || '新服装')}</summary>
             <div class="anchor-outfit-fields"><label class="config-field"><span>服装名称</span><input type="text" data-outfit-field="name" maxlength="${ANCHOR_NAME_LIMIT}" value="${escape(outfit.name)}" placeholder="例如：日常装"></label>
               <label class="config-field"><span>服装 tag</span><textarea rows="3" data-outfit-field="tags" maxlength="${ANCHOR_TAG_LIMIT}" spellcheck="false">${escape(outfit.tags)}</textarea></label>
+              <div class="anchor-outfit-image">${outfit.image ? this.image(outfit.image, 'anchor-outfit-thumb') : ''}
+                <label class="config-field"><span>这套衣服的参考图（可选）</span><input type="file" accept="image/png,image/jpeg,image/webp" data-outfit-image></label>
+                ${outfit.image ? '<button type="button" class="text-button" data-anchor-action="remove-outfit-image">移除这张图</button>' : ''}</div>
+              <p class="config-status">写 <code>@角色/这套衣服</code> 时优先发这张；没配就发角色图。</p>
               <button type="button" class="text-button anchor-danger" data-anchor-action="remove-outfit">删除这套服装</button></div>
           </details>`).join('')}</div>
         </section>
@@ -372,7 +403,7 @@ export class AnchorConfig {
                     ++skipped;
                     continue;
                 }
-                this.draft.outfits.push({ id: newAnchorId(), name: outfit.name, tags: outfit.tags });
+                this.draft.outfits.push({ id: newAnchorId(), name: outfit.name, tags: outfit.tags, image: null });
                 ++added;
             }
             this.sharedPickerSelection.clear();
@@ -445,6 +476,18 @@ export class AnchorConfig {
             return;
         }
         const key = field.dataset.anchorField;
+        if (key === 'scope') {
+            const context = imageChatContext();
+            this.draft.scope = field.value;
+            this.draft.scopeName = field.value === ANCHOR_GLOBAL_SCOPE ? '' : field.value === context?.scope ? context.name : this.draft.scopeName;
+            this.markDirty();
+            return;
+        }
+        if (key === 'referenceMode') {
+            this.draft.referenceMode = field.value === 'image' ? 'image' : 'both';
+            this.markDirty();
+            return;
+        }
         if (key === 'aliases') {
             this.draft.aliases = field.value.split(/[,，\r\n]+/).map(alias => alias.trim()).filter(Boolean);
             this.markDirty();
@@ -484,6 +527,21 @@ export class AnchorConfig {
     }
     change(event) {
         const input = event.target;
+        if (input instanceof HTMLInputElement && input.hasAttribute('data-outfit-image') && this.draft && !this.busy) {
+            const outfit = this.draft.outfits.find(item => item.id === input.closest('[data-outfit]')?.dataset.outfit);
+            const file = input.files?.[0];
+            if (!outfit || !file)
+                return;
+            if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type) || !file.size || file.size > ANCHOR_PORTRAIT_LIMIT) {
+                input.value = '';
+                this.message('得选 10 MB 以内的 PNG、JPEG 或 WebP 图片。', true);
+                return;
+            }
+            outfit.image = file;
+            this.markDirty();
+            this.render();
+            return;
+        }
         if (!(input instanceof HTMLInputElement) || !input.hasAttribute('data-anchor-portrait') || !this.draft || this.busy)
             return;
         const file = input.files?.[0];
@@ -506,6 +564,8 @@ export class AnchorConfig {
         this.draft = anchor ? structuredClone(anchor) : {
             id: newAnchorId(), name: '', aliases: [], appearance: source ? imageHistoryPositive(source.entry) : '', negative: '', outfits: [],
             selectedOutfitId: '', portrait: source?.entry.blob ?? null, updatedAt: Date.now(),
+            // New characters belong to the open card; outside any chat they can only be global.
+            scope: imageChatContext()?.scope ?? ANCHOR_GLOBAL_SCOPE, scopeName: imageChatContext()?.name ?? '', referenceMode: 'both',
         };
         this.sharedPickerOpen = false;
         this.sharedPickerSearch = '';
@@ -565,7 +625,7 @@ export class AnchorConfig {
     addOutfit() {
         if (!this.draft)
             return;
-        const outfit = { id: newAnchorId(), name: '', tags: '' };
+        const outfit = { id: newAnchorId(), name: '', tags: '', image: null };
         this.draft.outfits.push(outfit);
         this.markDirty();
         this.render();
@@ -736,6 +796,12 @@ export class AnchorConfig {
                 this.refreshSharedOutfits();
             return;
         }
+        const filter = button.dataset.anchorFilter;
+        if (filter === 'active' || filter === 'global' || filter === 'all') {
+            this.filter = filter;
+            this.render();
+            return;
+        }
         if (button.dataset.sharedOutfitId) {
             const outfit = this.sharedOutfits.find(item => item.id === button.dataset.sharedOutfitId);
             if (outfit)
@@ -851,6 +917,15 @@ export class AnchorConfig {
             case 'add-outfit':
                 this.addOutfit();
                 break;
+            case 'remove-outfit-image': {
+                const outfit = this.draft?.outfits.find(item => item.id === button.closest('[data-outfit]')?.dataset.outfit);
+                if (outfit) {
+                    outfit.image = null;
+                    this.markDirty();
+                    this.render();
+                }
+                break;
+            }
             case 'toggle-shared-picker':
                 this.sharedPickerOpen = !this.sharedPickerOpen;
                 this.refreshSharedOutfits();

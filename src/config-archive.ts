@@ -10,10 +10,10 @@ import { isPageId } from './pages.js';
 export const MAX_ARCHIVE_BYTES = 128 * 1024 * 1024;
 export type ArchiveKind = 'all' | 'artists' | 'presets' | 'worldbooks';
 type ArtistSettings = Pick<ImageSettings, 'artists' | 'positive' | 'negative' | 'activeArtistId'>;
-type PresetSettings = Pick<ModelSettings, 'presetName' | 'head' | 'tail' | 'promptOrder' | 'enabledLayers' | 'parseImageMarkers' | 'hideImageContext'>;
+type PresetSettings = Pick<ModelSettings, 'presetName' | 'head' | 'tail' | 'promptOrder' | 'enabledLayers' | 'parseImageMarkers' | 'hideImageContext' | 'groups' | 'schemes'>;
 type WorldbookAttachments = Record<ImageProvider, ModelSettings['worldbooks']>;
 interface WorldbookSettings { worldbooks: StoredWorldbook[]; attachments: WorldbookAttachments }
-type PortableAnchor = Omit<CharacterAnchor, 'portrait'> & { portrait: string | null };
+type PortableAnchor = Omit<CharacterAnchor, 'portrait' | 'outfits'> & { portrait: string | null; outfits: (Omit<CharacterAnchor['outfits'][number], 'image'> & { image: string | null })[] };
 interface CompleteSettings {
   image: AllImageSettings;
   model: AllModelSettings;
@@ -99,6 +99,10 @@ function preferences(value: unknown): Settings {
     if (!isPaintboxTheme(source.paintboxTheme)) throw new Error('画匣色调的选项值不对。');
     optional.paintboxTheme = source.paintboxTheme;
   }
+  if (source.presetLayout !== undefined) {
+    if (source.presetLayout !== 'groups' && source.presetLayout !== 'order') throw new Error('预设显示排版的选项值不对。');
+    optional.presetLayout = source.presetLayout;
+  }
   if (source.petPlacement !== undefined) optional.petPlacement = readPetPlacement(source.petPlacement);
   if (source.petScale !== undefined) {
     if (typeof source.petScale !== 'number' || !Number.isFinite(source.petScale) || source.petScale < 0.5 || source.petScale > 1.5) {
@@ -124,13 +128,15 @@ function artistSettings(value: unknown, provider: ImageProvider): ArtistSettings
 }
 
 function selectPreset(settings: ModelSettings): PresetSettings {
-  const { presetName, head, tail, promptOrder, enabledLayers, parseImageMarkers, hideImageContext } = settings;
-  return { presetName, head, tail, promptOrder, enabledLayers, parseImageMarkers, hideImageContext };
+  const { presetName, head, tail, promptOrder, enabledLayers, parseImageMarkers, hideImageContext, groups, schemes } = settings;
+  return { presetName, head, tail, promptOrder, enabledLayers, parseImageMarkers, hideImageContext, groups, schemes };
 }
 
 function presetSettings(value: unknown, provider: ImageProvider): PresetSettings {
   const source = object(value, '预设');
-  fields(source, ['presetName', 'head', 'tail', 'promptOrder', 'enabledLayers', 'parseImageMarkers', 'hideImageContext'], '预设');
+  // Groups and schemes arrived later; older exports simply lack them.
+  const optional = ['groups', 'schemes'].filter(name => Object.hasOwn(source, name));
+  fields(source, ['presetName', 'head', 'tail', 'promptOrder', 'enabledLayers', 'parseImageMarkers', 'hideImageContext', ...optional], '预设');
   return selectPreset(validateModelSettings({ ...defaultModelSettings(provider), ...source }));
 }
 
@@ -189,7 +195,12 @@ function anchors(value: unknown): CharacterAnchor[] {
   if (!Array.isArray(value) || value.length > 10_000) throw new Error('角色锚定列表不对（或者数量太夸张了）。');
   return validateAnchorLibrary(value.map(raw => {
     const item = object(raw, '角色锚定');
-    return { ...item, portrait: decodePortrait(item.portrait) };
+    // Older files carry outfits without pictures.
+    const outfits = Array.isArray(item.outfits) ? item.outfits.map(outfit => {
+      const entry = object(outfit, '服装');
+      return { ...entry, image: entry.image === undefined ? null : decodePortrait(entry.image) };
+    }) : item.outfits;
+    return { ...item, outfits, portrait: decodePortrait(item.portrait) };
   }));
 }
 
@@ -314,7 +325,11 @@ export async function exportArchive(kind: ArchiveKind, includeKeys: boolean, con
       model.api.url = '';
     }
     const portable: PortableAnchor[] = [];
-    for (const character of characters) portable.push({ ...character, portrait: await encodePortrait(character.portrait) });
+    for (const character of characters) {
+      const outfits: PortableAnchor['outfits'] = [];
+      for (const outfit of character.outfits) outfits.push({ ...outfit, image: await encodePortrait(outfit.image) });
+      portable.push({ ...character, outfits, portrait: await encodePortrait(character.portrait) });
+    }
     data = { image, model, preferences: readSettings(context), anchors: portable, sharedOutfits: loadSharedOutfits(), worldbooks };
   }
   const blob = new Blob([JSON.stringify({ ...envelope, data }, null, 2)], { type: 'application/json' });

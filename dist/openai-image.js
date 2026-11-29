@@ -201,13 +201,43 @@ export async function imageBytes(item, signal) {
     });
     return readBytes(response, MAX_IMAGE_BYTES, signal);
 }
-/** POST one OpenAI-shaped generations request and decode its single image. */
-export async function postImagesGeneration(configured, body, signal, onProgress) {
-    const json = JSON.stringify(body);
+/** The edits endpoint that sits next to a configured generations endpoint. */
+export function imagesEditsUrl(configured) {
+    let url;
+    try {
+        url = new URL(configured.url);
+    }
+    catch {
+        return fail('生图地址写得不完整，没法换算出参考图要用的 edits 地址。', 'setup');
+    }
+    const path = url.pathname.replace(/\/+$/, '');
+    if (!/\/images\/(?:generations|edits)$/.test(path)) {
+        fail('带参考图要走 /images/edits，可你填的地址不以 /images/generations 结尾，换算不出来；打开“自动拼接接口后缀”，或者关掉“发送角色参考图”。', 'setup');
+    }
+    url.pathname = path.replace(/\/images\/generations$/, '/images/edits');
+    return url.href;
+}
+/** OpenAI-style multipart edits form: the text fields plus every reference as image[]. */
+export function imagesEditsForm(fields, references) {
+    const form = new FormData();
+    for (const [key, value] of Object.entries(fields))
+        if (value !== undefined)
+            form.append(key, String(value));
+    references.forEach((reference, index) => form.append('image[]', reference.blob, `reference-${index + 1}.${reference.blob.type === 'image/png' ? 'png' : reference.blob.type === 'image/webp' ? 'webp' : 'jpg'}`));
+    return form;
+}
+/** POST one OpenAI-shaped generations (JSON) or edits (multipart) request and decode its single image. */
+export async function postImagesGeneration(configured, body, signal, onProgress, url = configured.url) {
+    const form = body instanceof FormData;
+    const requestBody = form ? body : JSON.stringify(body);
+    const headers = { Authorization: `Bearer ${configured.key}`, Accept: 'application/json' };
+    // The browser writes the multipart boundary itself.
+    if (!form)
+        headers['Content-Type'] = 'application/json';
     return queueImageGeneration(() => withRequest(signal, 300_000, async (requestSignal) => {
-        const response = await fetch(configured.url, {
-            method: 'POST', headers: { Authorization: `Bearer ${configured.key}`, 'Content-Type': 'application/json', Accept: 'application/json' },
-            body: json, signal: requestSignal, mode: 'cors', credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer',
+        const response = await fetch(url, {
+            method: 'POST', headers,
+            body: requestBody, signal: requestSignal, mode: 'cors', credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer',
         });
         const payload = await readJson(response, MAX_JSON_BYTES, requestSignal);
         if (!Array.isArray(payload.data) || payload.data.length !== 1)
@@ -217,7 +247,7 @@ export async function postImagesGeneration(configured, body, signal, onProgress)
         return { blob: image.blob, width: image.width, height: image.height };
     }), signal, onProgress);
 }
-export async function generateOpenAIImage(connection, parameters, prompt, signal, onProgress) {
+export async function generateOpenAIImage(connection, parameters, prompt, signal, onProgress, references = []) {
     signal.throwIfAborted();
     const configured = validateOpenAIImageConnection(connection);
     const params = validateOpenAIImageParameters(parameters);
@@ -237,6 +267,9 @@ export async function generateOpenAIImage(connection, parameters, prompt, signal
         params.complexity = 'default';
     const body = { model: params.model, prompt, n: 1, size: `${params.width}x${params.height}`, quality: params.quality, output_format: 'png',
         ...(params.complexity === 'default' ? {} : { complexity: params.complexity }) };
-    const image = await postImagesGeneration(configured, body, signal, onProgress);
+    // With reference pictures the same fields go to /images/edits as multipart; without them nothing changes.
+    const image = references.length
+        ? await postImagesGeneration(configured, imagesEditsForm(body, references), signal, onProgress, imagesEditsUrl(configured))
+        : await postImagesGeneration(configured, body, signal, onProgress);
     return { blob: image.blob, parameters: { ...params, width: image.width, height: image.height } };
 }

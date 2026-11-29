@@ -77,6 +77,25 @@ export function imageChatContext() {
         return null;
     }
 }
+/** Card scopes whose characters this chat may use: the card itself, or a group plus every member card. */
+export function anchorScopes() {
+    const current = imageChatContext();
+    if (!current)
+        return null;
+    if (isSifangEnvironment())
+        return [current.scope];
+    try {
+        const context = host();
+        if (context.groupId === undefined || context.groupId === null || context.groupId === '')
+            return [current.scope];
+        const group = context.groups.find(item => String(item.id) === String(context.groupId));
+        const members = Array.isArray(group?.members) ? group.members.filter((item) => typeof item === 'string') : [];
+        return [current.scope, ...members.map(avatar => JSON.stringify(['character', avatar]))];
+    }
+    catch {
+        return [current.scope];
+    }
+}
 function latestAssistant(context) {
     for (let id = context.chat.length - 1; id >= 0; id--) {
         const message = context.chat[id];

@@ -1,5 +1,6 @@
 import { createSettingsStorage } from './host-settings.js';
 import { IMAGE_PROVIDERS, loadImageSettings } from './image-settings.js';
+import { validatePresetGroups, validatePresetSchemes } from './preset-groups.js';
 import { applyImageSizeMode, normalizeSizeProtocolEntries, sameSizeProtocolEntries, selectImageSizeMode } from './image-size-mode.js';
 export const MAX_PRESET_ENTRIES = 10_000;
 const storageKey = 'witch-paintbox:model-settings:v1';
@@ -12,7 +13,7 @@ export function defaultModelSettings(presetProvider = 'novelai') {
         presetProvider, mode: 'tavern', url: '', key: '', model: '', models: [],
         maxTokens: 2048, temperature: 1, transport: 'compatible',
         head: [], tail: [], enabledLayers: [...builtinLayerIds], presetName: '', parseImageMarkers: true,
-        hideImageContext: true, promptOrder: createPromptOrder([], []), worldbookSource: 'uploads', worldbooks: [],
+        hideImageContext: true, promptOrder: createPromptOrder([], []), worldbookSource: 'uploads', worldbooks: [], groups: [], schemes: [],
     };
 }
 function invalid() { throw new Error('模型配置这一块格式不对，检查下填的内容。'); }
@@ -108,21 +109,26 @@ export function validateModelSettings(value) {
     });
     if (new Set(worldbooks.map(book => book.name)).size !== worldbooks.length)
         invalid();
+    // Removed entries simply drop out of their groups and schemes.
+    const ids = new Set(all.map(entry => entry.id));
+    const groups = validatePresetGroups(source.groups, MAX_PRESET_ENTRIES).map(group => ({ ...group, itemIds: group.itemIds.filter(id => ids.has(id)) }));
+    const schemes = validatePresetSchemes(source.schemes, MAX_PRESET_ENTRIES).map(scheme => ({ ...scheme,
+        enabledMap: Object.fromEntries(Object.entries(scheme.enabledMap).filter(([id]) => ids.has(id))) }));
     return normalizeSizeProtocolEntries({
         presetProvider: source.presetProvider ?? 'novelai',
         mode: source.mode, url: text(source.url, 8192), key: text(source.key, 16_384),
         model: text(source.model, 512), models: stringList(source.models, 10_000),
         maxTokens: number(source.maxTokens, 1, 65_536, true), temperature: number(source.temperature, 0, 2),
         transport: source.transport, head, tail,
-        enabledLayers, promptOrder, worldbookSource: 'uploads', worldbooks,
+        enabledLayers, promptOrder, worldbookSource: 'uploads', worldbooks, groups, schemes,
         presetName: source.presetName === undefined ? '' : text(source.presetName, 256),
         parseImageMarkers: source.parseImageMarkers === undefined ? true : source.parseImageMarkers,
         hideImageContext: source.hideImageContext === undefined ? true : source.hideImageContext,
     });
 }
 export function modelPresetSettings(settings) {
-    const { head, tail, enabledLayers, presetName, promptOrder, worldbookSource, worldbooks } = settings;
-    return structuredClone({ head, tail, enabledLayers, presetName, promptOrder, worldbookSource, worldbooks });
+    const { head, tail, enabledLayers, presetName, promptOrder, worldbookSource, worldbooks, groups, schemes } = settings;
+    return structuredClone({ head, tail, enabledLayers, presetName, promptOrder, worldbookSource, worldbooks, groups, schemes });
 }
 export function modelSharedSettings(settings) {
     const { mode, url, key, model, models, maxTokens, temperature, transport, parseImageMarkers, hideImageContext } = settings;

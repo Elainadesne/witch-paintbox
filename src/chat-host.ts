@@ -21,7 +21,7 @@ interface ChatHost {
   groupId?: string | number;
   chatMetadata: Record<string, unknown>;
   characters: Array<{ name: string; avatar: string; chat?: string }>;
-  groups: Array<{ id: string | number; chat_id: string }>;
+  groups: Array<{ id: string | number; chat_id: string; members?: string[] }>;
   getCurrentChatId?(): string | undefined;
   getRequestHeaders(): HeadersInit;
   messageFormatting(text: string, name: string, isSystem: boolean, isUser: boolean, id: number): string;
@@ -130,6 +130,20 @@ export function imageChatContext(): { scope: string; name: string; chatId: strin
       chatId: id, latestMessageId: context.chat.length - 1,
     };
   } catch { return null; }
+}
+
+/** Card scopes whose characters this chat may use: the card itself, or a group plus every member card. */
+export function anchorScopes(): string[] | null {
+  const current = imageChatContext();
+  if (!current) return null;
+  if (isSifangEnvironment()) return [current.scope];
+  try {
+    const context = host();
+    if (context.groupId === undefined || context.groupId === null || context.groupId === '') return [current.scope];
+    const group = context.groups.find(item => String(item.id) === String(context.groupId));
+    const members = Array.isArray(group?.members) ? group.members.filter((item): item is string => typeof item === 'string') : [];
+    return [current.scope, ...members.map(avatar => JSON.stringify(['character', avatar]))];
+  } catch { return [current.scope]; }
 }
 
 function latestAssistant(context: ChatHost): number {

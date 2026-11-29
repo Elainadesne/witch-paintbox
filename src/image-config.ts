@@ -252,6 +252,11 @@ export class ImageConfig {
       this.artistName = field.value;
       return;
     }
+    if (field.dataset.field === 'referenceImages' && field instanceof HTMLInputElement) {
+      settings.referenceImages = field.checked;
+      void this.persist('settings');
+      return;
+    }
     if (field.dataset.field === 'positive' || field.dataset.field === 'negative') {
       settings[field.dataset.field] = field.value;
       void this.persist('artist');
@@ -828,7 +833,7 @@ export class ImageConfig {
       if (this.imageUrl) URL.revokeObjectURL(this.imageUrl);
       this.imageUrl = url;
       this.imageFilename = `witch-paintbox-${result.seed ?? Date.now()}.${imageFileExtension(result.blob)}`;
-      this.generationMessage = result.seed === undefined ? '生成完成。' : `生成完成 · 种子 ${result.seed}`;
+      this.generationMessage = (result.seed === undefined ? '生成完成。' : `生成完成 · 种子 ${result.seed}`) + (result.referenceNote ? ` · ${result.referenceNote}` : '');
       endPet({ ...petImage, result: 'done', message: this.generationMessage, picture: {
         blob: result.blob, width: result.parameters.width, height: result.parameters.height,
         target: () => this.container?.querySelector('[data-output] img') ?? null,

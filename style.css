@@ -688,6 +688,52 @@ input[type="checkbox"] { flex: 0 0 auto; width: 18px; height: 18px; accent-color
 .preset-preview-heading h4 { font-size: 12px; }
 .image-settings .preset-preview-heading .text-button { min-height: 32px; padding: 4px 8px; font-size: 12px; }
 .image-settings .preset-layer-preview { color: var(--muted); font-size: 13px; }
+.preset-layout-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 22px; padding-top: 16px; border-top: 1px solid var(--border); }
+.image-settings .preset-layout-line > .text-button { min-height: 34px; padding: 4px 12px; border: 1px solid var(--accent); border-radius: 3px; color: var(--accent); font-size: 13px; }
+.preset-layout-line > .config-status { margin: 0; }
+.preset-console { display: grid; gap: 14px; margin-top: 14px; }
+.console-schemes { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) auto; align-items: end; gap: 6px 12px; }
+.console-schemes > .text-button { min-height: 40px; white-space: nowrap; }
+.console-schemes > .config-status { grid-column: 1 / -1; margin: 0; }
+.image-settings .preset-console :is(input:not([type="checkbox"]), select, textarea) { padding: 8px 10px; border: 1px solid var(--border); border-radius: 3px; background: var(--field-paper); }
+.image-settings .preset-console :is(input, select, textarea):focus { border-color: var(--accent); }
+.console-tabs { display: flex; flex-wrap: wrap; gap: 6px; padding-bottom: 12px; border-bottom: 1px solid var(--border); }
+.console-tab { display: inline-flex; align-items: baseline; gap: 6px; min-height: 36px; padding: 5px 12px; border: 1px solid var(--border); border-radius: 18px; background: var(--surface); color: var(--ink); font-size: 13px; line-height: 1.4; }
+.console-tab small { color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.console-tab:hover { border-color: var(--accent); color: var(--accent); }
+.console-tab[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); font-weight: 600; box-shadow: inset 0 -2px var(--accent); }
+.console-tab.is-archive { opacity: .62; }
+.console-tab.is-worldbook { margin-left: auto; border-style: double; border-width: 3px; padding: 3px 12px; }
+.console-tab.console-add { border-style: dashed; color: var(--muted); }
+.console-group-head { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 14px; }
+.console-group-head > .config-status { flex: 1 1 260px; margin: 0; }
+.console-group-name { flex: 1 1 220px; }
+.console-group-head > .text-button { min-height: 38px; }
+.console-entries { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.console-entry { border: 1px solid var(--border); border-radius: 4px; background: var(--surface); }
+.console-entry.is-on { border-left: 3px solid var(--accent); }
+.console-entry.is-open { border-color: var(--accent); background: var(--paper); }
+.console-entry-line { display: flex; align-items: stretch; min-width: 0; }
+.console-switch { display: flex; flex: 0 0 40px; align-items: center; justify-content: center; cursor: pointer; }
+.console-switch input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
+.console-entries[data-radio="true"] .console-switch input { border-radius: 50%; }
+.console-entry-title { display: grid; flex: 1 1 0; gap: 2px; min-width: 0; min-height: 46px; padding: 7px 10px 7px 0; border: 0; background: transparent; color: var(--ink); text-align: left; font-size: 14px; line-height: 1.45; }
+.console-entry-title > span { overflow-wrap: anywhere; }
+.console-entry.is-on .console-entry-title > span { color: var(--accent); font-weight: 600; }
+.console-snippet { overflow: hidden; color: var(--muted); font-size: 11px; white-space: nowrap; text-overflow: ellipsis; }
+.console-badge { justify-self: start; padding: 0 5px; border: 1px solid var(--border); border-radius: 2px; color: var(--muted); font-size: 10px; }
+.console-entry-detail { display: grid; gap: 12px; padding: 4px 12px 12px; border-top: 1px dashed var(--border); }
+.console-entry-detail .preset-content textarea { min-height: 200px; line-height: 1.7; }
+.console-entry-tools { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 8px 14px; }
+.console-entry-tools > .config-field { flex: 0 1 260px; }
+.console-worldbook { display: grid; gap: 12px; }
+.console-layers { display: flex; flex-wrap: wrap; gap: 4px 18px; padding-top: 8px; border-top: 1px dashed var(--border); }
+@media (max-width: 640px) {
+  .console-schemes { grid-template-columns: minmax(0, 1fr); }
+  .console-tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; }
+  .console-tab { flex: 0 0 auto; }
+  .console-tab.is-worldbook { margin-left: 0; }
+}
 .worldbook-picker { width: fit-content; min-width: min(100%, 260px); max-width: 100%; border: 1px solid var(--border); border-radius: 4px; background: var(--surface); }
 .worldbook-picker-heading { display: flex; align-items: center; gap: 8px; padding: 5px 9px; }
 .worldbook-picker-toggle { display: flex; flex: 1; align-items: center; gap: 8px; min-width: 0; min-height: 36px; padding: 4px 0; border: 0; background: transparent; color: var(--section-accent); text-align: left; }
@@ -1948,3 +1994,12 @@ input[type="checkbox"] { flex: 0 0 auto; width: 18px; height: 18px; accent-color
   #image-plugin-panel .vibe-thumb { width: 56px; height: 56px; }
   #image-plugin-panel .vibe-slider { grid-template-columns: 64px minmax(0, 1fr) 34px; }
 }
+
+/* Character scope (per card / global) and reference pictures */
+.anchor-filter { margin: -6px 0 16px; flex-wrap: wrap; }
+.anchor-scope-badge { display: inline-block; margin: 0 0 4px 8px; padding: 0 7px; border: 1px solid var(--border); border-radius: 999px; font-size: 11px; line-height: 18px; color: var(--muted, inherit); vertical-align: 2px; }
+.anchor-scope-badge.is-global { border-color: var(--section-accent); color: var(--section-accent); }
+.anchor-outfit-image { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 14px; }
+.anchor-outfit-image > .config-field { flex: 1 1 220px; }
+.anchor-outfit-thumb { width: 72px; height: 96px; object-fit: cover; border: 1px solid var(--border); border-radius: 3px; }
+.reference-toggle { margin-top: 14px; }

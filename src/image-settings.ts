@@ -49,6 +49,8 @@ export interface ImageSettings {
   negative: string;
   artists: ArtistPreset[];
   activeArtistId: string;
+  /** GPT / Gemini / Grok: attach saved character pictures for the characters a prompt names. */
+  referenceImages: boolean;
 }
 
 export interface AllImageSettings {
@@ -71,6 +73,7 @@ export function defaultImageSettings(provider: ImageProvider = 'novelai'): Image
     negative: '',
     artists: [],
     activeArtistId: '',
+    referenceImages: true,
   };
 }
 
@@ -189,6 +192,8 @@ export function validateImageSettings(value: unknown): ImageSettings {
     negative: text(source.negative),
     artists,
     activeArtistId: selectedId(source.activeArtistId, artists),
+    // Settings saved before reference pictures existed start with them on.
+    referenceImages: source.referenceImages === undefined ? true : boolean(source.referenceImages),
   };
 }
 

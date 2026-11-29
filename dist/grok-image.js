@@ -1,4 +1,4 @@
-import { fail, fetchOpenAIImageModels, postImagesGeneration, validateOpenAIImageConnection } from './openai-image.js';
+import { fail, fetchOpenAIImageModels, imagesEditsForm, imagesEditsUrl, postImagesGeneration, validateOpenAIImageConnection } from './openai-image.js';
 import { ratioToOpenAISize, validateGrokImageParameters } from './aspect-image.js';
 export const GROK_OFFICIAL_ENDPOINT = 'https://api.x.ai/v1/images/generations';
 export function validateGrokConnection(connection) {
@@ -20,7 +20,7 @@ export function grokRequestBody(params, prompt) {
         body.quality = params.quality;
     return body;
 }
-export async function generateGrokImage(connection, parameters, prompt, signal, onProgress) {
+export async function generateGrokImage(connection, parameters, prompt, signal, onProgress, references = []) {
     signal.throwIfAborted();
     const configured = validateGrokConnection(connection);
     const params = validateGrokImageParameters(parameters, () => fail('Grok 这套参数没填对，核对下模型、比例和分辨率。', 'setup'));
@@ -28,6 +28,16 @@ export async function generateGrokImage(connection, parameters, prompt, signal, 
         fail('先填一个或者刷新拉取一个 Grok 生图模型名吧。', 'setup');
     if (typeof prompt !== 'string' || !prompt.trim())
         fail('正面提示词还是空的，写点东西再画。', 'setup');
-    const image = await postImagesGeneration(configured, grokRequestBody(params, prompt), signal, onProgress);
+    const body = grokRequestBody(params, prompt);
+    let image;
+    if (!references.length)
+        image = await postImagesGeneration(configured, body, signal, onProgress);
+    else if (params.protocol === 'openai')
+        image = await postImagesGeneration(configured, imagesEditsForm(body, references), signal, onProgress, imagesEditsUrl(configured));
+    else {
+        // xAI's edits endpoint takes JSON with an images array of data URIs.
+        const images = references.map(reference => ({ type: 'image_url', url: `data:${reference.mimeType};base64,${reference.base64}` }));
+        image = await postImagesGeneration(configured, { ...body, images }, signal, onProgress, imagesEditsUrl(configured));
+    }
     return { blob: image.blob, parameters: params, width: image.width, height: image.height };
 }

@@ -26,7 +26,7 @@ export function readExcludedTags(value) {
 export const isPaintboxTheme = (value) => value === 'auto' || value === 'day' || value === 'night';
 export function defaultSettings() {
     return { rememberPage: false, rememberPosition: true, lastPage: 'guide', position: null,
-        imageRetentionDays: 0, autoProcessReplies: false, autoGenerateImages: false, autoImageDelay: 1, imageConcurrency: 1, petLines: true, petMotion: true, petScale: 1, petAway: false, petPlacement: null, paintboxTheme: 'auto', excludedTags: [...DEFAULT_EXCLUDED_TAGS] };
+        imageRetentionDays: 0, autoProcessReplies: false, autoGenerateImages: false, autoImageDelay: 1, imageConcurrency: 1, petLines: true, petMotion: true, petScale: 1, petAway: false, petPlacement: null, paintboxTheme: 'auto', excludedTags: [...DEFAULT_EXCLUDED_TAGS], presetLayout: 'groups' };
 }
 export const MAX_AUTO_IMAGE_DELAY = 60;
 export const MAX_IMAGE_CONCURRENCY = 4;
@@ -93,6 +93,8 @@ export function readSettings(context) {
     if (isPaintboxTheme(saved.paintboxTheme))
         settings.paintboxTheme = saved.paintboxTheme;
     settings.excludedTags = readExcludedTags(saved.excludedTags) ?? settings.excludedTags;
+    if (saved.presetLayout === 'groups' || saved.presetLayout === 'order')
+        settings.presetLayout = saved.presetLayout;
     if (isPageId(saved.lastPage))
         settings.lastPage = saved.lastPage;
     if (saved.position && Number.isFinite(saved.position.x) && Number.isFinite(saved.position.y)) {
@@ -116,6 +118,13 @@ export function saveExcludedTags(tags) {
     settings.excludedTags = next;
     saveSettings(context, settings);
     return next;
+}
+export function savePresetLayout(layout) {
+    const host = globalThis.SillyTavern;
+    if (!host)
+        return;
+    const context = host.getContext();
+    saveSettings(context, { ...readSettings(context), presetLayout: layout });
 }
 export function currentPreferences() {
     const host = globalThis.SillyTavern;

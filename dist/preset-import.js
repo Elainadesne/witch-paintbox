@@ -1,5 +1,6 @@
 import { MAX_PRESET_ENTRIES } from './model-settings.js';
 import { presetMacroWarnings } from './preset-macros.js';
+import { extractPresetPanel } from './preset-groups.js';
 export const MAX_PRESET_BYTES = 2 * 1024 * 1024;
 export { MAX_PRESET_ENTRIES };
 function record(value) {
@@ -127,5 +128,9 @@ export function importModelPreset(source, fallbackName) {
         if (!ordered.some(item => item.section))
             warnings.push('这份预设没标明头尾位置，按原本顺序留着了；待会儿在左边把功能层和“最新正文”拖到合适位置就行。');
     }
-    return { presetName, head: head.map(item => item.entry), tail: tail.map(item => item.entry), warnings };
+    const entries = [...head, ...tail].map(item => item.entry);
+    const panel = extractPresetPanel(raw, entries.map(entry => entry.id));
+    if (panel.groups.length || panel.schemes.length)
+        warnings.unshift(`带着作者的 ${panel.groups.length} 个分类、${panel.schemes.length} 套方案，已经一起收下。`);
+    return { presetName, head: head.map(item => item.entry), tail: tail.map(item => item.entry), ...panel, warnings };
 }
