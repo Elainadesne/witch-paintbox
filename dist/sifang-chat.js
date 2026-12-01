@@ -57,11 +57,13 @@ async function readFloors(event, messageId) {
     if (lifecycle?.aborted || ticket !== revision)
         return;
     if (!before?.id) {
+        const hadSave = save !== null;
         valid = false;
         floors = [];
         save = null;
         identity = null;
-        emit(undefined, 'CHAT_CHANGED');
+        if (hadSave || event)
+            emit(undefined, 'CHAT_CHANGED');
         return;
     }
     if (save && !sameSave(save, before)) {
@@ -83,15 +85,27 @@ async function readFloors(event, messageId) {
     if (next.length !== line.length || next.some((floor, index) => !belongs(floor, before) || floor.node !== line[index].node)) {
         throw new Error('楼层刚变过，正等着当前正文同步过来呢。');
     }
+    next.sort((a, b) => a.floor - b.floor);
     const switched = !save || !sameSave(save, after);
-    floors = next.sort((a, b) => a.floor - b.floor);
+    const nextIdentity = characterIdentity();
+    // 读取快照也会同步楼层。只有实际变化才通知监听器，避免本轮生图把自己的请求作废。
+    const changed = !event && (!valid || identity?.scope !== nextIdentity?.scope
+        || identity?.name !== nextIdentity?.name || next.length !== floors.length || next.some((floor, index) => {
+        const previous = floors[index];
+        return floor.floor !== previous.floor || floor.node !== previous.node || floor.role !== previous.role
+            || floor.version !== previous.version || floor.raw !== previous.raw || floor.busy !== previous.busy;
+    }));
+    floors = next;
     save = after;
-    identity = characterIdentity();
+    identity = nextIdentity;
     valid = true;
     streaming = activity !== seenActivity || next.some(floor => floor.busy);
     invalidNodes.clear();
     invalidFloors.clear();
-    emit(messageId, switched ? 'CHAT_CHANGED' : event);
+    if (switched)
+        emit(messageId, 'CHAT_CHANGED');
+    else if (event || changed)
+        emit(messageId, event ?? 'MESSAGE_UPDATED');
 }
 /** Subscribe before the first read, so changes during initialization invalidate its snapshot. */
 export async function initializeSifangChat(signal) {
@@ -229,7 +243,7 @@ export async function isSifangChatReady() {
     }
 }
 export async function captureSifangAssistant() {
-    await refresh('MESSAGE_UPDATED');
+    await refresh();
     const host = requireSifangHost();
     const latest = await host.game.floor();
     if (latest)
