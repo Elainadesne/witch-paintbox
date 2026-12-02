@@ -170,7 +170,7 @@ export function validateAllModelSettings(value) {
     return { version: 2, api: shared, presets: parsed };
 }
 const settingsStorage = createSettingsStorage({
-    localKey: storageKey, hostKey: 'model-settings-v1', label: '模型配置',
+    localKey: storageKey, hostKey: 'model-settings-v1', label: '模型配置', preferIndexedDb: true,
     defaults: defaultAllModelSettings, validate: validateAllModelSettings,
     stripKeys(value) { value.api.key = ''; return value; },
     restoreKeys(value, local) {

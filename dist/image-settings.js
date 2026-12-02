@@ -188,7 +188,7 @@ export function validateAllImageSettings(value) {
     return { version: 2, activeProvider: source.activeProvider, profiles: parsed };
 }
 const settingsStorage = createSettingsStorage({
-    localKey: storageKey, hostKey: 'image-settings-v1', label: '生图配置',
+    localKey: storageKey, hostKey: 'image-settings-v1', label: '生图配置', preferIndexedDb: true,
     defaults: defaultAllImageSettings, validate: validateAllImageSettings,
     stripKeys(value) {
         for (const settings of Object.values(value.profiles)) {
