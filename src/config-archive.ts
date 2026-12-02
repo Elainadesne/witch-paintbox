@@ -1,5 +1,6 @@
 import { defaultImageSettings, loadImageSettings, validateImageSettings, loadAllImageSettings, validateAllImageSettings, IMAGE_PROVIDERS, imageProviderName, type AllImageSettings, type ImageProvider, type ImageSettings } from './image-settings.js';
 import { defaultModelSettings, loadModelSettings, validateModelSettings, loadAllModelSettings, validateAllModelSettings, type AllModelSettings, type ModelSettings } from './model-settings.js';
+import { modelApiFormatInfo } from './model-types.js';
 import { loadAnchors, validateAnchorLibrary, ANCHOR_PORTRAIT_LIMIT, type CharacterAnchor } from './anchor-store.js';
 import { loadSharedOutfits, validateSharedOutfits, type SharedOutfit } from './shared-outfit-store.js';
 import { loadWorldbookArchive, validateWorldbookArchive, type StoredWorldbook } from './worldbook-source.js';
@@ -377,7 +378,7 @@ export function summarizeArchive(archive: ParsedArchive): ArchiveSummary[] {
       { title: `${providerName(provider)} 画师串`, detail: `${settings.artists.length} 个命名配置及当前提示词。${settings.artists.map(item => item.name).join('、')}` },
       { title: `${providerName(provider)} 预设`, detail: `“${preset.presetName || '未命名'}”，${preset.head.length + preset.tail.length} 个文本条目，含编排、功能层选择和 ${preset.worldbooks.length} 本世界书挂载。` });
   }
-  rows.push({ title: '共用模型 API', detail: `${model.api.mode === 'tavern' ? '跟随酒馆主 API' : `自定义接口 · ${model.api.model || '未选模型'}`}；含回复参数及配图标记开关。` },
+  rows.push({ title: '共用模型 API', detail: `${model.api.mode === 'tavern' ? '跟随酒馆主 API' : `自定义接口（${modelApiFormatInfo(model.api.apiFormat).shortLabel}） · ${model.api.model || '未选模型'}`}；含回复参数及配图标记开关。` },
     { title: '标签锚定', detail: `${anchors.length} 个角色、${anchors.reduce((total, anchor) => total + anchor.aliases.length, 0)} 个别名、${anchors.reduce((total, anchor) => total + anchor.outfits.length, 0)} 套服装、${anchors.filter(anchor => anchor.portrait).length} 张角色图。` },
     { title: '通用服装库', detail: `${sharedOutfits.length} 套通用服装。${sharedOutfits.map(outfit => outfit.name).join('、')}` },
     { title: '世界书', detail: `${worldbooks.length} 本、${worldbooks.reduce((total, book) => total + book.entries.length, 0)} 个条目，含各通道挂载关系。${worldbooks.map(book => book.name).join('、')}` },

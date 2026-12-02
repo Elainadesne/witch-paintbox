@@ -1,4 +1,5 @@
 import { fetchModelList } from './model-api.js';
+import { isModelApiFormat, modelApiFormatInfo } from './model-types.js';
 import { featureLayerMessages, listFeatureLayers, onFeatureLayersChanged } from './feature-layers.js';
 import { createPromptOrder, detachStoredWorldbook, hasSavedModelSettings, isImageSizeModeSaving, loadModelSettings, saveImageSizeMode, saveModelSettings, modelPresetSettings, modelSharedSettings, type ModelPresetSettings, type ModelSettings, type PromptEntry } from './model-settings.js';
 import { modelChoicesView, modelPickerView, modelSettingsView, presetGroupsView, presetIndexView, presetWorkspaceView, worldbookSettingsView, PRESET_PAGE_SIZE, WORLDBOOK_TAB, type ModelViewState } from './model-view.js';
@@ -670,13 +671,23 @@ export class ModelConfig {
           settings.mode = input.value === 'custom' ? 'custom' : 'tavern'; this.maskKey();
           this.container!.querySelector<HTMLElement>('[data-model-custom]')!.hidden = settings.mode !== 'custom';
           this.container!.querySelector<HTMLElement>('[data-model-tavern]')!.hidden = settings.mode !== 'tavern'; break;
+        case 'apiFormat':
+          if (isModelApiFormat(input.value)) {
+            settings.apiFormat = input.value;
+            const info = modelApiFormatInfo(input.value);
+            const urlField = this.container?.querySelector<HTMLInputElement>('[data-model-field="url"]');
+            if (urlField) urlField.placeholder = info.placeholder;
+            const hint = this.container?.querySelector<HTMLElement>('[data-model-format-hint]');
+            if (hint) hint.textContent = info.hint;
+          }
+          break;
         case 'url': case 'key': case 'model': case 'presetName': settings[field] = input.value; break;
         case 'parseImageMarkers': case 'hideImageContext': settings[field] = (input as HTMLInputElement).checked; break;
         case 'maxTokens': case 'temperature': settings[field] = input.value === '' ? NaN : Number(input.value); break;
         case 'transport':
           if (['nonstream', 'stream', 'compatible', 'toolcall'].includes(input.value)) settings.transport = input.value as ModelSettings['transport']; break;
       }
-      if (field === 'url' || field === 'key' || field === 'mode') {
+      if (field === 'url' || field === 'key' || field === 'mode' || field === 'apiFormat') {
         this.refresh?.abort(); this.refresh = null; this.syncRefresh();
         if (field !== 'mode') { settings.models = []; this.renderModelPicker(); }
       }
@@ -1115,11 +1126,11 @@ export class ModelConfig {
     const controller = new AbortController(); this.refresh = controller; this.syncRefresh();
     this.message('正在拉取模型列表…');
     try {
-      const models = await fetchModelList({ url: this.settings.url, key: this.settings.key }, controller.signal);
+      const models = await fetchModelList({ apiFormat: this.settings.apiFormat, url: this.settings.url, key: this.settings.key }, controller.signal);
       if (controller.signal.aborted || this.refresh !== controller) return;
       this.settings.models = models;
       this.renderModelPicker();
-      this.syncSave();
+      this.changed(0);
       this.message(models.length ? `拉到 ${models.length} 个模型，点选或者自己手填都行。` : '对面没吐出模型列表，自己手填模型名吧。');
     } catch (error) { if (!controller.signal.aborted) this.message((error as Error).message, true); }
     finally { if (this.refresh === controller) { this.refresh = null; this.syncRefresh(); } }

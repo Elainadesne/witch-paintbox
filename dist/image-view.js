@@ -1,3 +1,4 @@
+import { imageApiIcon } from './api-icons.js';
 import { NAI_MODELS, NAI_SAMPLERS, NAI_SCHEDULES, NAI_SIZE_PRESETS } from './novelai.js';
 import { getHostStore } from './host-storage.js';
 import { getSyncApiKeys } from './host-settings.js';
@@ -86,6 +87,10 @@ export function imageSettingsView(settings, state) {
     const sizePresets = openai ? OPENAI_SIZE_PRESETS : NAI_SIZE_PRESETS;
     const sizePreset = sizePresets.find(item => item.width === dimensions.width && item.height === dimensions.height)?.value ?? 'custom';
     return `<div class="image-settings">
+    <header class="api-page-banner api-page-banner--image">
+      <span class="api-banner-emblem">${imageApiIcon('api-icon api-icon--image api-icon--banner')}</span>
+      <div class="api-banner-copy"><p class="eyebrow">画笔与颜料</p><h2>生图 API</h2><p>接上你的画图接口、画幅参数、高级参考和画师串。</p></div>
+    </header>
     ${providerSwitch(kind, state.moreOpen)}
     <section class="config-section" aria-labelledby="connection-heading">
       <header class="section-heading"><span class="section-index" aria-hidden="true">01</span>
@@ -177,15 +182,27 @@ export function imageSettingsView(settings, state) {
       <p class="config-status" data-settings-status role="status"></p>
     </section>
 
-    ${natural ? '' : `<div class="advanced-features" data-open="${Boolean(state.advancedOpen)}">
+    ${natural ? '' : (() => {
+        const tab = state.advancedTab ?? (parameters.model.startsWith('nai-diffusion-5') || parameters.model.startsWith('nai-diffusion-4-5') ? 'precise' : 'vibe');
+        const isPrecise = tab === 'precise';
+        return `<div class="advanced-features" data-open="${Boolean(state.advancedOpen)}">
       <div class="advanced-toggle-line"><button type="button" class="advanced-toggle" data-action="toggle-advanced" aria-expanded="${Boolean(state.advancedOpen)}" aria-controls="witch-advanced-panel">
-        <span>高级功能</span><span class="advanced-chevron" aria-hidden="true"></span></button></div>
-      <section class="config-section advanced-panel" id="witch-advanced-panel" aria-labelledby="vibe-heading"${state.advancedOpen ? '' : ' hidden'}>
+        <span>高级功能</span>${state.advancedBadge ? `<small class="advanced-badge" data-advanced-badge>${escape(state.advancedBadge)}</small>` : '<small class="advanced-badge" data-advanced-badge hidden></small>'}<span class="advanced-chevron" aria-hidden="true"></span></button></div>
+      <section class="config-section advanced-panel" id="witch-advanced-panel" aria-labelledby="advanced-heading"${state.advancedOpen ? '' : ' hidden'}>
+        <div class="feature-tabs advanced-tabs" role="tablist" aria-label="NAI 高级参考模式">
+          <button type="button" role="tab" data-action="switch-advanced-tab" data-advanced-tab="precise" aria-selected="${isPrecise}" aria-pressed="${isPrecise}">精准参考 · V5 / V4.5</button>
+          <button type="button" role="tab" data-action="switch-advanced-tab" data-advanced-tab="vibe" aria-selected="${!isPrecise}" aria-pressed="${!isPrecise}">氛围参考 · V4.5 / V4 / V3</button>
+        </div>
         <header class="section-heading"><span class="section-index" aria-hidden="true">✦</span>
-          <h2 class="section-title" id="vibe-heading">氛围参考</h2><p class="section-description">塞几张参考图进来，让成图的画风、色调和笔触往它那儿靠（NAI Vibe Transfer）。</p></header>
-        <div data-vibe-host></div>
+          <h2 class="section-title" id="advanced-heading">${isPrecise ? '精准参考' : '氛围参考'}</h2>
+          <p class="section-description">${isPrecise
+            ? '用参考图精准锁定角色外貌、画风或服装（NAI Precise Reference，V5 支持角色 / 画风 / 服装与保持原服装）。'
+            : '塞几张参考图进来，让成图的画风、色调和笔触往它那儿靠（NAI Vibe Transfer）。'}</p></header>
+        <div data-precise-host${isPrecise ? '' : ' hidden'}></div>
+        <div data-vibe-host${isPrecise ? ' hidden' : ''}></div>
       </section>
-    </div>`}
+    </div>`;
+    })()}
     <section class="config-section" aria-labelledby="artist-heading">
       <header class="section-heading"><span class="section-index" aria-hidden="true">03</span>
         <h2 class="section-title" id="artist-heading">画师工坊</h2><p class="section-description">${natural ? '存几套常用的画风描述，出图时自动拼到每个场景前面。' : '定好常用的画师串和底线负面词，每次画图都会自动拼上去。'}</p></header>

@@ -4,6 +4,7 @@ import { updateHistoryView } from './update-history.js';
 import { getHostStore, isTauriHost } from './host-storage.js';
 import { getSyncApiKeys } from './host-settings.js';
 import { loadImageSettings } from './image-settings.js';
+import { imageApiIcon, modelApiIcon } from './api-icons.js';
 import type { AnchorTab } from './anchor-config.js';
 import type { ReviewScope } from './image-review.js';
 
@@ -47,9 +48,9 @@ export function guideDestination(key: string | undefined): GuideDestination | un
   return key && Object.hasOwn(guideLinks, key) ? guideLinks[key as GuideLink] : undefined;
 }
 
-function guideLeaf(link: GuideLink, title: string, description: string, tags: GuideLink[]): string {
+function guideLeaf(link: GuideLink, title: string, description: string, tags: GuideLink[], icon = ''): string {
   return `<div class="map-leaf">
-    <button type="button" class="map-leaf-link" data-guide-target="${link}"><strong>${title}</strong><span>${description}</span></button>
+    <button type="button" class="map-leaf-link" data-guide-target="${link}"><strong${icon ? ' class="map-leaf-title"' : ''}>${icon}<span>${title}</span></strong><span>${description}</span></button>
     <nav class="map-tags" aria-label="${title}快捷索引">${tags.map(key => `<button type="button" data-guide-target="${key}">${guideLinks[key].label}</button>`).join('')}</nav>
   </div>`;
 }
@@ -110,8 +111,8 @@ function guideView(): string {
             <strong>接口配置</strong><span>把画图和写词接口接上</span>
           </button>
           <div class="map-leaves">
-            ${guideLeaf('imageConnection', pages['image-api'].title, pages['image-api'].description, ['imageConnection', 'imageParameters', 'artists'])}
-            ${guideLeaf('modelConnection', pages['model-api'].title, pages['model-api'].description, ['modelConnection', 'presets', 'markers'])}
+            ${guideLeaf('imageConnection', pages['image-api'].title, pages['image-api'].description, ['imageConnection', 'imageParameters', 'artists'], imageApiIcon('api-icon api-icon--image api-icon--leaf'))}
+            ${guideLeaf('modelConnection', pages['model-api'].title, pages['model-api'].description, ['modelConnection', 'presets', 'markers'], modelApiIcon('api-icon api-icon--model api-icon--leaf'))}
           </div>
         </div>
         <div class="map-branch">${node('features')}

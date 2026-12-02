@@ -1,6 +1,14 @@
 // Release dates use Asia/Shanghai. Historical entries follow the local repository log.
 const updates = [
   {
+    date: '2026-12-02', title: '模型 API 多协议、接口手绘图标与 NAI V5 精准参考',
+    changes: [
+      '模型 API 的自定义接口复用 TauriTavern 的 5 种协议格式：OpenAI 兼容（/chat/completions）、OpenAI Responses（/responses）、Claude Messages（/messages）、Gemini generateContent 与 Gemini Interactions，支持模型列表拉取、流式/假流兼容及 ToolCall 结构化。在 TauriTavern 下自动走原生后端转发，普通酒馆下原生直连。',
+      '为生图 API（调色板与画笔）和模型 API（延续酒馆习俗的插头图标）绘制了水彩手绘图标，并补上接口页头徽章与开始使用页卡片图标，同步适配日间与夜间画匣主题。',
+      'NAI 高级功能新增“精准参考（Precise Reference）”，对齐官方 V5 / V4.5 规范：支持角色、画风、角色与画风及 V5 专属的服装参考（costume）；V5 支持“保持原服装”开关、0～5 居中为 1 的强度滑条（支持直接输入负值）与官方 97 档比例裁切分桶；V4.5 支持忠实度滑条与黑边适配，并在同时勾选氛围参考时主动拦截提醒避免白扣点数；支持从角色锚定一键导入立绘和服装图，并接入 TauriTavern 扩展数据同步。',
+    ],
+  },
+  {
     date: '2026-11-24', title: '全界面文案润色',
     changes: [
       '重写引导页、接口配置、标签锚定、世界书、楼层画框、指定插图、生图回顾与使用偏好等全部界面提示与报错文案，去掉生硬的说明书腔，读起来更自然顺口。',

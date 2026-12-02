@@ -1,6 +1,6 @@
 import { createSettingsStorage } from './host-settings.js';
 import { IMAGE_PROVIDERS, loadImageSettings, type ImageProvider } from './image-settings.js';
-import type { ModelApiSettings, ModelMessage } from './model-types.js';
+import { isModelApiFormat, type ModelApiFormat, type ModelApiSettings, type ModelMessage } from './model-types.js';
 import { validatePresetGroups, validatePresetSchemes, type PresetGroup, type PresetScheme } from './preset-groups.js';
 import { applyImageSizeMode, normalizeSizeProtocolEntries, sameSizeProtocolEntries, selectImageSizeMode, type ImageSizeSelection } from './image-size-mode.js';
 
@@ -48,7 +48,7 @@ export function createPromptOrder(head: PromptEntry[], tail: PromptEntry[], laye
 
 export function defaultModelSettings(presetProvider: ImageProvider = 'novelai'): ModelSettings {
   return {
-    presetProvider, mode: 'tavern', url: '', key: '', model: '', models: [],
+    presetProvider, mode: 'tavern', apiFormat: 'openai_compat', url: '', key: '', model: '', models: [],
     maxTokens: 2048, temperature: 1, transport: 'compatible',
     head: [], tail: [], enabledLayers: [...builtinLayerIds], presetName: '', parseImageMarkers: true,
     hideImageContext: true, promptOrder: createPromptOrder([], []), worldbookSource: 'uploads', worldbooks: [], groups: [], schemes: [],
@@ -103,6 +103,7 @@ export function validateModelSettings(value: unknown): ModelSettings {
   const source = record(value);
   if (source.presetProvider !== undefined && !IMAGE_PROVIDERS.includes(source.presetProvider as ImageProvider)) invalid();
   if (source.mode !== 'tavern' && source.mode !== 'custom') invalid();
+  const apiFormat: ModelApiFormat = source.apiFormat === undefined ? 'openai_compat' : isModelApiFormat(source.apiFormat) ? source.apiFormat : invalid();
   if (source.transport !== 'nonstream' && source.transport !== 'stream' && source.transport !== 'compatible' && source.transport !== 'toolcall') invalid();
   if (source.parseImageMarkers !== undefined && typeof source.parseImageMarkers !== 'boolean') invalid();
   if (source.hideImageContext !== undefined && typeof source.hideImageContext !== 'boolean') invalid();
@@ -141,7 +142,7 @@ export function validateModelSettings(value: unknown): ModelSettings {
     enabledMap: Object.fromEntries(Object.entries(scheme.enabledMap).filter(([id]) => ids.has(id))) }));
   return normalizeSizeProtocolEntries<ModelSettings>({
     presetProvider: (source.presetProvider as ImageProvider | undefined) ?? 'novelai',
-    mode: source.mode, url: text(source.url, 8192), key: text(source.key, 16_384),
+    mode: source.mode, apiFormat, url: text(source.url, 8192), key: text(source.key, 16_384),
     model: text(source.model, 512), models: stringList(source.models, 10_000),
     maxTokens: number(source.maxTokens, 1, 65_536, true), temperature: number(source.temperature, 0, 2),
     transport: source.transport, head, tail,
@@ -158,8 +159,8 @@ export function modelPresetSettings(settings: ModelSettings): ModelPresetSetting
 }
 
 export function modelSharedSettings(settings: ModelSettings): ModelSharedSettings {
-  const { mode, url, key, model, models, maxTokens, temperature, transport, parseImageMarkers, hideImageContext } = settings;
-  return structuredClone({ mode, url, key, model, models, maxTokens, temperature, transport, parseImageMarkers, hideImageContext });
+  const { mode, apiFormat, url, key, model, models, maxTokens, temperature, transport, parseImageMarkers, hideImageContext } = settings;
+  return structuredClone({ mode, apiFormat, url, key, model, models, maxTokens, temperature, transport, parseImageMarkers, hideImageContext });
 }
 
 function defaultAllModelSettings(): AllModelSettings {

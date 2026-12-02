@@ -148,7 +148,7 @@ function snapshotCharacters(characters, model) {
     });
 }
 /** Freeze each click before joining the shared queue; never repeat a billable request. */
-export async function generateImage(connection, params, positive, negative, signal, onProgress, characters = [], vibes = null) {
+export async function generateImage(connection, params, positive, negative, signal, onProgress, characters = [], vibes = null, precise = null) {
     if (signal.aborted)
         throw abortError();
     const configured = validateImageConnection(connection);
@@ -204,11 +204,28 @@ export async function generateImage(connection, params, positive, negative, sign
         parameters.reference_strength_multiple = [];
     }
     // Vibe Transfer: V4 / V4.5 send cached encodings, V3 sends raw pictures. V5 never reaches here.
-    if (vibes && vibes.images.length && !isV5) {
+    const hasVibes = Boolean(vibes && vibes.images.length && !isV5);
+    const supportsPrecise = isV5 || params.model.startsWith('nai-diffusion-4-5');
+    const hasPrecise = Boolean(precise && precise.images.length && supportsPrecise);
+    if (hasVibes && hasPrecise) {
+        fail('NAI 官方规定精准参考和氛围参考不能同时启用，请先在“高级功能”里关掉其中一边。', 'setup');
+    }
+    if (hasVibes && vibes) {
         parameters.reference_image_multiple = [...vibes.images];
         parameters.reference_information_extracted_multiple = [...vibes.informationExtracted];
         parameters.reference_strength_multiple = [...vibes.strengths];
         parameters.normalize_reference_strength_multiple = vibes.normalize;
+    }
+    // Precise Reference (V5 / V4.5): director_reference_* parallel arrays per NovelAI client schema.
+    if (hasPrecise && precise) {
+        parameters.director_reference_images = [...precise.images];
+        parameters.director_reference_descriptions = precise.descriptions.map(base_caption => ({
+            caption: { base_caption, char_captions: [] },
+            legacy_uc: false,
+        }));
+        parameters.director_reference_information_extracted = [...precise.informationExtracted];
+        parameters.director_reference_strength_values = [...precise.strengths];
+        parameters.director_reference_secondary_strength_values = [...precise.secondaryStrengths];
     }
     const body = JSON.stringify({ input: positive, model: params.model, action: 'generate', parameters });
     return queueImageGeneration(() => requestImage(configured, body, seed, signal), signal, onProgress);

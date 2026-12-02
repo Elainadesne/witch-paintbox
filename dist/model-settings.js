@@ -1,5 +1,6 @@
 import { createSettingsStorage } from './host-settings.js';
 import { IMAGE_PROVIDERS, loadImageSettings } from './image-settings.js';
+import { isModelApiFormat } from './model-types.js';
 import { validatePresetGroups, validatePresetSchemes } from './preset-groups.js';
 import { applyImageSizeMode, normalizeSizeProtocolEntries, sameSizeProtocolEntries, selectImageSizeMode } from './image-size-mode.js';
 export const MAX_PRESET_ENTRIES = 10_000;
@@ -10,7 +11,7 @@ export function createPromptOrder(head, tail, layers = builtinLayerIds) {
 }
 export function defaultModelSettings(presetProvider = 'novelai') {
     return {
-        presetProvider, mode: 'tavern', url: '', key: '', model: '', models: [],
+        presetProvider, mode: 'tavern', apiFormat: 'openai_compat', url: '', key: '', model: '', models: [],
         maxTokens: 2048, temperature: 1, transport: 'compatible',
         head: [], tail: [], enabledLayers: [...builtinLayerIds], presetName: '', parseImageMarkers: true,
         hideImageContext: true, promptOrder: createPromptOrder([], []), worldbookSource: 'uploads', worldbooks: [], groups: [], schemes: [],
@@ -71,6 +72,7 @@ export function validateModelSettings(value) {
         invalid();
     if (source.mode !== 'tavern' && source.mode !== 'custom')
         invalid();
+    const apiFormat = source.apiFormat === undefined ? 'openai_compat' : isModelApiFormat(source.apiFormat) ? source.apiFormat : invalid();
     if (source.transport !== 'nonstream' && source.transport !== 'stream' && source.transport !== 'compatible' && source.transport !== 'toolcall')
         invalid();
     if (source.parseImageMarkers !== undefined && typeof source.parseImageMarkers !== 'boolean')
@@ -119,7 +121,7 @@ export function validateModelSettings(value) {
         enabledMap: Object.fromEntries(Object.entries(scheme.enabledMap).filter(([id]) => ids.has(id))) }));
     return normalizeSizeProtocolEntries({
         presetProvider: source.presetProvider ?? 'novelai',
-        mode: source.mode, url: text(source.url, 8192), key: text(source.key, 16_384),
+        mode: source.mode, apiFormat, url: text(source.url, 8192), key: text(source.key, 16_384),
         model: text(source.model, 512), models: stringList(source.models, 10_000),
         maxTokens: number(source.maxTokens, 1, 65_536, true), temperature: number(source.temperature, 0, 2),
         transport: source.transport, head, tail,
@@ -134,8 +136,8 @@ export function modelPresetSettings(settings) {
     return structuredClone({ head, tail, enabledLayers, presetName, promptOrder, worldbookSource, worldbooks, groups, schemes });
 }
 export function modelSharedSettings(settings) {
-    const { mode, url, key, model, models, maxTokens, temperature, transport, parseImageMarkers, hideImageContext } = settings;
-    return structuredClone({ mode, url, key, model, models, maxTokens, temperature, transport, parseImageMarkers, hideImageContext });
+    const { mode, apiFormat, url, key, model, models, maxTokens, temperature, transport, parseImageMarkers, hideImageContext } = settings;
+    return structuredClone({ mode, apiFormat, url, key, model, models, maxTokens, temperature, transport, parseImageMarkers, hideImageContext });
 }
 function defaultAllModelSettings() {
     return {

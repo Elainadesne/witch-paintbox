@@ -6,6 +6,9 @@ import { fetchGeminiImageModels } from './gemini-image.js';
 import { fetchGrokImageModels, validateGrokConnection } from './grok-image.js';
 import type { GeminiImageParameters, GrokImageParameters } from './aspect-image.js';
 import { VibePanel } from './vibe-panel.js';
+import { PreciseReferencePanel } from './precise-reference-panel.js';
+import { countActivePreciseReferences, onPreciseReferencesChanged, preciseReferenceSupport } from './precise-reference.js';
+import { loadVibes, onVibesChanged, vibeSupport } from './vibe-transfer.js';
 import { generateConfiguredImage } from './image-provider.js';
 import { imageFileExtension } from './raster-image.js';
 import { imageChatContext } from './chat-host.js';
@@ -49,7 +52,14 @@ export class ImageConfig {
   private modelOptions: string[] = [];
   private moreProviders = false;
   private advancedOpen = false;
+  private advancedTab: 'precise' | 'vibe' | null = null;
+  private advancedBadge = '';
   private vibePanel: VibePanel | null = null;
+  private precisePanel: PreciseReferencePanel | null = null;
+  private stopRefBadges = [
+    onPreciseReferencesChanged(() => { void this.refreshAdvancedBadge(); }),
+    onVibesChanged(() => { void this.refreshAdvancedBadge(); }),
+  ];
   private imageUrl = '';
   private imageRecord: { id: string; createdAt: number } | null = null;
   private stopImageHistory = onImageHistoryChanged(change => {
@@ -152,6 +162,8 @@ export class ImageConfig {
 
   destroy(): void {
     this.vibePanel?.destroy();
+    this.precisePanel?.destroy();
+    this.stopRefBadges.forEach(stop => stop());
     this.stopImageHistory();
     this.unmount();
     this.request?.abort();
@@ -167,6 +179,29 @@ export class ImageConfig {
       && profile.key === this.connection.key && this.settings?.activeConnectionId === profile.id;
   }
 
+  private activeAdvancedTab(): 'precise' | 'vibe' {
+    if (this.advancedTab) return this.advancedTab;
+    const model = this.settings?.parameters.model ?? '';
+    return preciseReferenceSupport(model).supported ? 'precise' : 'vibe';
+  }
+
+  private async refreshAdvancedBadge(): Promise<void> {
+    if (!this.settings || this.settings.provider !== 'novelai') { this.advancedBadge = ''; return; }
+    const model = this.settings.parameters.model;
+    const parts: string[] = [];
+    const preciseCount = await countActivePreciseReferences(model);
+    if (preciseCount) parts.push(`精准参考 ${preciseCount}`);
+    if (vibeSupport(model) !== 'unavailable') {
+      try {
+        const vibeCount = (await loadVibes()).items.filter(item => item.enabled).length;
+        if (vibeCount) parts.push(`氛围 ${vibeCount}`);
+      } catch { /* Ignore read error for badge. */ }
+    }
+    this.advancedBadge = parts.join(' · ');
+    const badge = this.container?.querySelector<HTMLElement>('[data-advanced-badge]');
+    if (badge) { badge.textContent = this.advancedBadge; badge.hidden = !this.advancedBadge; }
+  }
+
   private render(): void {
     if (!this.container) return;
     if (!this.settings) {
@@ -178,9 +213,14 @@ export class ImageConfig {
     }
     this.container.innerHTML = imageSettingsView(
       { ...this.settings, connection: this.connection, activeConnectionId: this.connectionId, models: this.modelOptions },
-      { connectionName: this.connectionName, artistName: this.artistName, connectionSaved: this.isConnectionSaved(), refreshing: this.modelRequest !== null, moreOpen: this.moreProviders, advancedOpen: this.advancedOpen },
+      {
+        connectionName: this.connectionName, artistName: this.artistName, connectionSaved: this.isConnectionSaved(),
+        refreshing: this.modelRequest !== null, moreOpen: this.moreProviders,
+        advancedOpen: this.advancedOpen, advancedTab: this.activeAdvancedTab(), advancedBadge: this.advancedBadge,
+      },
     );
-    this.mountVibes();
+    this.mountAdvanced();
+    void this.refreshAdvancedBadge();
     this.syncParameters();
     this.syncOpenAIComplexity();
     this.syncImageSizeMode();
@@ -287,7 +327,11 @@ export class ImageConfig {
     switch (parameter) {
       case 'model': case 'sampler': case 'noiseSchedule':
         settings.parameters[parameter] = field.value;
-        if (parameter === 'model') this.vibePanel?.setModel(field.value);
+        if (parameter === 'model') {
+          this.vibePanel?.setModel(field.value);
+          this.precisePanel?.setModel(field.value);
+          void this.refreshAdvancedBadge();
+        }
         break;
       case 'sm': case 'smDyn':
         settings.parameters[parameter] = (field as HTMLInputElement).checked;
@@ -554,6 +598,11 @@ export class ImageConfig {
         }
         case 'toggle-more-providers': this.toggleMoreProviders(); break;
         case 'toggle-advanced': this.toggleAdvanced(); break;
+        case 'switch-advanced-tab': {
+          const tab = target.closest<HTMLButtonElement>('button')?.dataset.advancedTab;
+          if (tab === 'precise' || tab === 'vibe') this.switchAdvancedTab(tab);
+          break;
+        }
         case 'refresh-models': void this.refreshModels(); break;
         case 'select-size-mode': {
           if (isImageSizeModeSaving()) return;
@@ -664,13 +713,45 @@ export class ImageConfig {
     }
   }
 
-  private mountVibes(): void {
+  private mountAdvanced(): void {
     this.vibePanel?.destroy();
     this.vibePanel = null;
-    const host = this.container?.querySelector<HTMLElement>('[data-vibe-host]');
-    if (!host || !this.advancedOpen || this.settings?.provider !== 'novelai') return;
-    this.vibePanel = new VibePanel();
-    this.vibePanel.mount(host, this.settings.parameters.model);
+    this.precisePanel?.destroy();
+    this.precisePanel = null;
+    if (!this.advancedOpen || this.settings?.provider !== 'novelai') return;
+    const model = this.settings.parameters.model;
+    const tab = this.activeAdvancedTab();
+    if (tab === 'precise') {
+      const host = this.container?.querySelector<HTMLElement>('[data-precise-host]');
+      if (host) { this.precisePanel = new PreciseReferencePanel(); this.precisePanel.mount(host, model); }
+    } else {
+      const host = this.container?.querySelector<HTMLElement>('[data-vibe-host]');
+      if (host) { this.vibePanel = new VibePanel(); this.vibePanel.mount(host, model); }
+    }
+  }
+
+  private switchAdvancedTab(tab: 'precise' | 'vibe'): void {
+    if (this.activeAdvancedTab() === tab) return;
+    this.advancedTab = tab;
+    const panel = this.container?.querySelector<HTMLElement>('#witch-advanced-panel');
+    if (!panel) return;
+    const isPrecise = tab === 'precise';
+    for (const button of Array.from(panel.querySelectorAll<HTMLButtonElement>('[data-advanced-tab]'))) {
+      const active = button.dataset.advancedTab === tab;
+      button.setAttribute('aria-selected', String(active));
+      button.setAttribute('aria-pressed', String(active));
+    }
+    const title = panel.querySelector<HTMLElement>('#advanced-heading');
+    if (title) title.textContent = isPrecise ? '精准参考' : '氛围参考';
+    const desc = panel.querySelector<HTMLElement>('.section-description');
+    if (desc) desc.textContent = isPrecise
+      ? '用参考图精准锁定角色外貌、画风或服装（NAI Precise Reference，V5 支持角色 / 画风 / 服装与保持原服装）。'
+      : '塞几张参考图进来，让成图的画风、色调和笔触往它那儿靠（NAI Vibe Transfer）。';
+    const preciseHost = panel.querySelector<HTMLElement>('[data-precise-host]');
+    const vibeHost = panel.querySelector<HTMLElement>('[data-vibe-host]');
+    if (preciseHost) preciseHost.hidden = !isPrecise;
+    if (vibeHost) vibeHost.hidden = isPrecise;
+    this.mountAdvanced();
   }
 
   private toggleAdvanced(): void {
@@ -682,7 +763,7 @@ export class ImageConfig {
     wrap.dataset.open = String(this.advancedOpen);
     toggle.setAttribute('aria-expanded', String(this.advancedOpen));
     panel.hidden = !this.advancedOpen;
-    this.mountVibes();
+    this.mountAdvanced();
   }
 
   /** The paper strip stays open while Gemini or Grok is the active brush. */

@@ -1,4 +1,6 @@
 import { imageProviderName } from './image-settings.js';
+import { modelApiIcon } from './api-icons.js';
+import { MODEL_API_FORMATS, modelApiFormatInfo } from './model-types.js';
 import { listFeatureLayers } from './feature-layers.js';
 import { getHostStore } from './host-storage.js';
 import { imageSizeEntryMode } from './image-size-mode.js';
@@ -252,7 +254,12 @@ export function modelPickerView(settings) {
 }
 export function modelSettingsView(settings, state) {
     const providerName = imageProviderName(settings.presetProvider);
+    const formatInfo = modelApiFormatInfo(settings.apiFormat);
     return `<div class="image-settings model-settings">
+    <header class="api-page-banner api-page-banner--model">
+      <span class="api-banner-emblem">${modelApiIcon('api-icon api-icon--model api-icon--banner')}</span>
+      <div class="api-banner-copy"><p class="eyebrow">酒馆连线</p><h2>模型 API</h2><p>支持 OpenAI 兼容、Responses、Claude Messages 与 Gemini 原生协议，负责写好场景词再交给生图 API。</p></div>
+    </header>
     <section class="config-section" aria-labelledby="model-connection-heading">
       <header class="section-heading"><span class="section-index" aria-hidden="true">01</span>
         <h2 class="section-title" id="model-connection-heading">模型连接</h2><p class="section-description">让这个模型看懂正文、写好场景词并插进楼里，再交由生图 API 出图。接口和回复参数是四套生图通道共用的。</p></header>
@@ -264,8 +271,12 @@ export function modelSettingsView(settings, state) {
       </label>
       <p class="config-status" data-model-tavern${settings.mode === 'tavern' ? '' : ' hidden'}>直接蹭酒馆现在连着的聊天补全接口；如果你用的是 Text Completion（文字补全），请切去“自定义接口”。</p>
       <div class="model-custom-fields" data-model-custom${settings.mode === 'custom' ? '' : ' hidden'}>
+        <label class="config-field channel-field"><span>接口类型</span>
+          <select data-model-field="apiFormat">${options(MODEL_API_FORMATS.map(item => ({ value: item.value, label: item.label })), settings.apiFormat)}</select>
+        </label>
+        <p class="config-status" data-model-format-hint>${escape(formatInfo.hint)}</p>
         <label class="config-field"><span>服务 URL</span>
-          <input type="url" data-model-field="url" value="${escape(settings.url)}" maxlength="8192" placeholder="请输入 URL" autocomplete="off" spellcheck="false">
+          <input type="url" data-model-field="url" value="${escape(settings.url)}" maxlength="8192" placeholder="${escape(formatInfo.placeholder)}" autocomplete="off" spellcheck="false">
         </label>
         <div class="model-key-line">
           <label class="config-field"><span>API Key</span>

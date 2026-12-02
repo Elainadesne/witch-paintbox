@@ -2,6 +2,7 @@ import {
   deleteVibe, exportVibeBundle, loadVibes, needsEncoding, onVibesChanged, saveVibe, saveVibeNormalize, vibeFromImage, vibesFromFile,
   vibeSupport, VIBE_FREE_COUNT, VIBE_LIMIT, type VibeItem, type VibeState,
 } from './vibe-transfer.js';
+import { countActivePreciseReferences, onPreciseReferencesChanged } from './precise-reference.js';
 
 /**
  * 高级功能 · 氛围参考. Lives in its own host element so the image config page can redraw
@@ -16,12 +17,14 @@ export class VibePanel {
   private model = '';
   private urls: string[] = [];
   private busy = false;
+  private preciseConflict = false;
   private stop = onVibesChanged(() => { if (!this.busy) void this.reload(); });
+  private stopPrecise = onPreciseReferencesChanged(() => { void this.refreshPreciseConflict(); });
 
   mount(host: HTMLElement, model: string): void {
     this.host = host;
     this.model = model;
-    if (this.state) this.render(); else void this.reload();
+    if (this.state) { this.render(); void this.refreshPreciseConflict(); } else void this.reload();
     host.addEventListener('click', event => { void this.click(event); });
     host.addEventListener('change', event => { void this.change(event); });
     host.addEventListener('input', event => this.input(event));
@@ -31,12 +34,23 @@ export class VibePanel {
     if (this.model === model) return;
     this.model = model;
     this.render();
+    void this.refreshPreciseConflict();
   }
 
   destroy(): void {
     this.stop();
+    this.stopPrecise();
     this.revoke();
     this.host = null;
+  }
+
+  private async refreshPreciseConflict(): Promise<void> {
+    if (!this.model.startsWith('nai-diffusion-4-5')) {
+      if (this.preciseConflict) { this.preciseConflict = false; this.render(); }
+      return;
+    }
+    const next = (await countActivePreciseReferences(this.model)) > 0;
+    if (next !== this.preciseConflict) { this.preciseConflict = next; this.render(); }
   }
 
   private revoke(): void { for (const url of this.urls) URL.revokeObjectURL(url); this.urls = []; }
@@ -74,11 +88,17 @@ export class VibePanel {
     const intro = document.createElement('p');
     intro.className = 'config-status vibe-intro';
     intro.textContent = support === 'unavailable'
-      ? 'NAI 官方还没给 V5 开放氛围参考，用 V5 画图时会先跳过这里塞的参考图；切回 V4、V4.5 或 V3 就能用上了。'
+      ? 'NAI 官方还没给 V5 开放氛围参考，用 V5 画图时会先跳过这里；V5 请切到旁边的“精准参考”使用，切回 V4、V4.5 或 V3 时氛围参考会照常生效。'
       : support === 'raw'
         ? 'V3 是直接传原图过去的，不用提前编码扣点数。'
         : '普通图片第一次用时要编码一次（每张扣 2 Anlas），编好会按模型和提取度缓存在本机；如果是导入自带编码的 .naiv4vibe 文件，就不重复扣费了。';
     if (support === 'unavailable') intro.classList.add('is-warning');
+
+    const conflict = this.model.startsWith('nai-diffusion-4-5') && this.preciseConflict && enabled.length
+      ? Object.assign(document.createElement('p'), {
+        className: 'config-status is-error',
+        textContent: '注意：NAI V4.5 不支持同时启用氛围参考和精准参考。当前精准参考也勾着图，开画前请先关掉其中一边。',
+      }) : null;
 
     const list = document.createElement('ul');
     list.className = 'vibe-list';
@@ -116,7 +136,7 @@ export class VibePanel {
     status.textContent = this.notice;
     status.classList.toggle('is-error', this.noticeError);
 
-    host.append(intro, list, normalize, actions, summary, status);
+    host.append(intro, ...(conflict ? [conflict] : []), list, normalize, actions, summary, status);
   }
 
   private row(item: VibeItem, support: ReturnType<typeof vibeSupport>): HTMLElement {

@@ -194,7 +194,7 @@ function mergeApi(config, data, mode) {
         parts.push(`${imageProviderName(provider)}：${take ? '当前连接改用文件' : '保留本地连接'}${incoming.connectionProfiles.length ? `，保存的连接${tallyText(tally, mode)}` : ''}`);
     }
     // The marker switches belong to the preset section.
-    const endpoint = ({ mode, url, key, model, models, maxTokens, temperature, transport }) => ({ mode, url, key, model, models, maxTokens, temperature, transport });
+    const endpoint = ({ mode, apiFormat, url, key, model, models, maxTokens, temperature, transport }) => ({ mode, apiFormat, url, key, model, models, maxTokens, temperature, transport });
     const api = config.model.api, next = data.model.api;
     const take = same(endpoint(api), endpoint(modelSharedSettings(defaultModelSettings())))
         || (mode === 'overwrite' && (next.mode === 'tavern' || Boolean(next.key)));

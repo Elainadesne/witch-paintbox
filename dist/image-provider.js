@@ -4,7 +4,8 @@ import { prepareReferences, referenceImageLimit, referenceNote } from './referen
 import { generateImage, lockMediumEffort } from './novelai.js';
 import { generateOpenAIImage } from './openai-image.js';
 import { generateGeminiImage } from './gemini-image.js';
-import { prepareVibeReferences } from './vibe-transfer.js';
+import { preparePreciseReferences } from './precise-reference.js';
+import { loadVibes, prepareVibeReferences, vibeSupport } from './vibe-transfer.js';
 import { generateGrokImage } from './grok-image.js';
 import { geminiExpectedSize, grokExpectedSize, geminiRatioForSize, grokRatioForSize } from './aspect-image.js';
 import { imageProviderName, isNaturalLanguageProvider } from './image-settings.js';
@@ -64,9 +65,23 @@ export async function generatePreparedImage(settings, prompt, signal, onProgress
     const locked = lockMediumEffort({ ...settings.parameters }, { positive: prompt.positive, negative: prompt.negative, characters: prompt.characters.map(character => ({ ...character })) });
     const parameters = locked.params;
     const prepared = locked.prompt;
+    // Prepare Precise Reference first so a V4.5 Vibe/Precise conflict fails before any paid /ai/encode-vibe call.
+    const precise = await preparePreciseReferences(parameters.model, signal);
+    if (precise && vibeSupport(parameters.model) !== 'unavailable') {
+        let hasEnabledVibe = false;
+        try {
+            hasEnabledVibe = (await loadVibes()).items.some(item => item.enabled);
+        }
+        catch {
+            hasEnabledVibe = false;
+        }
+        if (hasEnabledVibe) {
+            throw withFault(new Error('NAI V4.5 不支持同时开启精准参考和氛围参考，先去“高级功能”里关掉其中一边再画吧。'), 'setup');
+        }
+    }
     // Encode before queueing so a failed or paid encoding never holds the shared image queue.
-    const vibes = await prepareVibeReferences(connection, parameters.model, signal);
-    const result = await generateImage(connection, parameters, prepared.positive, prepared.negative, signal, progress => onProgress?.({ ...progress, columns: prepared.characters.length }), prepared.characters, vibes);
+    const vibes = precise ? null : await prepareVibeReferences(connection, parameters.model, signal);
+    const result = await generateImage(connection, parameters, prepared.positive, prepared.negative, signal, progress => onProgress?.({ ...progress, columns: prepared.characters.length }), prepared.characters, vibes, precise);
     return { ...result, provider: 'novelai', parameters: { ...parameters, seed: result.seed }, ...prepared };
 }
 /** Freeze each click before asynchronous anchor loading and the shared request queue. */

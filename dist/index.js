@@ -27,6 +27,7 @@ import { bindPet } from './pet/index.js';
 import { emitPetEvent } from './pet-events.js';
 import { bindImageQueuePreferences, onImageQueueChanged } from './image-queue.js';
 import { bindPanelViewport } from './panel-viewport.js';
+import { imageApiIcon, modelApiIcon } from './api-icons.js';
 async function mount() {
     if (document.getElementById(extensionId))
         return;
@@ -135,8 +136,8 @@ async function mount() {
           </div>
           <div class="header-actions">
             <nav class="api-switch" aria-label="接口类型" hidden>
-              <button type="button" data-page="image-api">生图 API</button>
-              <button type="button" data-page="model-api">模型 API</button>
+              <button type="button" data-page="image-api">${imageApiIcon()}<span>生图 API</span></button>
+              <button type="button" data-page="model-api">${modelApiIcon()}<span>模型 API</span></button>
             </nav>
             <button type="button" class="close-button" aria-label="关闭${pluginName}" title="关闭">×</button>
           </div>
