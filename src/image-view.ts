@@ -168,7 +168,7 @@ export function imageSettingsView(settings: ImageSettings, state: ImageViewState
         <button type="button" class="text-button" data-action="refresh-models"${state.refreshing ? ' disabled' : ''}>${state.refreshing ? '刷新中…' : '刷新列表'}</button>
       </div><p class="config-status" data-model-list-status role="status"></p>${openai ? '<p class="config-status">GPT Image 2.6 Flare / Sunburst 可以直接手填。列表里列出来的未必你这个渠道都开通了，真能用哪个看对面接口。</p>' : ''}`
         : `<label class="config-field prominent-field"><span>生图模型</span><select data-parameter="model">${options(NAI_MODELS, parameters.model)}</select></label>
-        <p class="config-status" data-medium-effort-hint${parameters.model === 'nai-diffusion-5-full-medium' ? '' : ' hidden'}>性能版能省大概 42% 点数：步数锁 14、采样器锁 Euler Ancestral，不吃引导重缩放；负面词统一走官方 Heavy 预设，你写的自定义负面（含角色负面）不会发出去。真想避开某些元素，可以在正面提示词里用负权重，比如 -3::hat::。</p>`}
+        <p class="config-status" data-medium-effort-hint${parameters.model === 'nai-diffusion-5-full-medium' ? '' : ' hidden'}>性能版能省大概 42% 点数：步数锁 14、采样器锁 Euler Ancestral，不吃引导重缩放；负面词统一走官方 Heavy 预设（含 multiple views 与 screentone），你写的自定义负面不会发出去。画多格漫画时建议切回 V5 Full 或 V5 Curated；真想避开某些元素，可在正面提示词里用负权重，比如 -3::hat::。</p>`}
       <div class="parameter-group"><h3 class="subsection-title">画幅</h3>
         <div class="feature-tabs image-size-switch" aria-label="画幅选择方式">
           <button type="button" data-action="select-size-mode" data-size-mode="fixed" aria-pressed="true">固定画幅</button>
@@ -234,7 +234,17 @@ export function imageSettingsView(settings: ImageSettings, state: ImageViewState
       <div class="artist-fields">
         <label class="config-field"><span>正面提示词</span><textarea data-field="positive" rows="3" maxlength="65536" spellcheck="false">${escape(settings.positive)}</textarea></label>
         ${natural ? `<p class="config-status">${serviceName.replace(' 生图服务', '')} 这边没有单独的负面框，不想画出来的东西直接用自然语言写在预设或正面词里就行。</p>`
-          : `<label class="config-field"><span>负面提示词</span><textarea data-field="negative" rows="3" maxlength="65536" spellcheck="false">${escape(settings.negative)}</textarea></label>`}
+          : `<label class="config-field"><span>负面提示词</span><textarea data-field="negative" rows="3" maxlength="65536" spellcheck="false">${escape(settings.negative)}</textarea></label>
+        <details class="advanced-parameters">
+          <summary>漫画分镜适配（仅漫画 / 文字场景生效）</summary>
+          <div class="parameter-toggles">
+            <label><input type="checkbox" data-field="comicStripConflictingNegative"${settings.comicStripConflictingNegative ? ' checked' : ''}>自动剔除冲突负面词（如 multiple views、text、speech bubble、comic、screentone）</label>
+          </div>
+          <div class="parameter-grid">
+            <label class="config-field"><span>漫画时画师串权重</span><input type="number" data-field="comicArtistWeight" min="0" max="1" step="0.05" inputmode="decimal" value="${settings.comicArtistWeight}" title="1 为原样发送；0.5～0.7 柔化画师构图防压分镜；0 为画漫画时跳过画师串。"></label>
+          </div>
+          <p class="config-status">普通单图完全不受影响。仅当提示词包含漫画、分镜、气泡或 Text: 时自动生效，同时支持在角色分栏开头用 @(0.25,0.25) 或 @(A1) 指定 NAI 坐标，并自动将画师串拼在 Text: 之前。</p>
+        </details>`}
       </div>
       <div class="artist-presets">
         <label class="config-field"><span>画师配置</span><select data-field="artistPreset"><option value="">草稿</option>${options(settings.artists.map(item => ({ value: item.id, label: item.name })), settings.activeArtistId)}</select></label>

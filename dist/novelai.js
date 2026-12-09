@@ -1,5 +1,6 @@
 import { ImageResponseError, readImageResponse, requireImageSupport } from './image-response.js';
 import { queueImageGeneration } from './image-queue.js';
+import { normalizeCharacterCenter } from './image-prompt.js';
 // Official model catalog: https://docs.novelai.net/en/image/models/
 export const NAI_MODELS = [
     { value: 'nai-diffusion-5-full', label: 'NAI Diffusion V5 Full' },
@@ -144,7 +145,13 @@ function snapshotCharacters(characters, model) {
             || typeof character.negative !== 'string') {
             fail(`第 ${index + 1} 个角色栏没填对：正面词不能为空，负面词也得是文本。`, 'setup');
         }
-        return { positive: character.positive, negative: character.negative };
+        let center;
+        if (character.center !== undefined) {
+            center = normalizeCharacterCenter(character.center);
+            if (!center)
+                fail(`第 ${index + 1} 个角色栏的位置坐标得在 0 到 1 之间。`, 'setup');
+        }
+        return { positive: character.positive, negative: character.negative, ...(center ? { center } : {}) };
     });
 }
 /** Freeze each click before joining the shared queue; never repeat a billable request. */
@@ -177,27 +184,31 @@ export async function generateImage(connection, params, positive, negative, sign
         ...(params.model === 'nai-diffusion-3' ? { sm: params.sm, sm_dyn: params.smDyn } : {}),
     };
     if (isV5 || params.model.startsWith('nai-diffusion-4')) {
+        const useCoords = characterSnapshot.some(character => character.center !== undefined);
+        const centerOf = (character) => character.center
+            ? { x: character.center.x, y: character.center.y }
+            : { x: 0.5, y: 0.5 };
         parameters.v4_prompt = {
             caption: {
                 base_caption: positive,
                 char_captions: characterSnapshot.map(character => ({
-                    char_caption: character.positive, centers: [{ x: 0.5, y: 0.5 }],
+                    char_caption: character.positive, centers: [centerOf(character)],
                 })),
             },
-            use_coords: false, use_order: true,
+            use_coords: useCoords, use_order: true,
         };
         parameters.v4_negative_prompt = {
             caption: {
                 base_caption: negative,
                 char_captions: characterSnapshot.map(character => ({
-                    char_caption: character.negative, centers: [{ x: 0.5, y: 0.5 }],
+                    char_caption: character.negative, centers: [centerOf(character)],
                 })),
             },
             legacy_uc: false,
         };
-        parameters.use_coords = false;
+        parameters.use_coords = useCoords;
         parameters.characterPrompts = characterSnapshot.map(character => ({
-            prompt: character.positive, uc: character.negative, center: { x: 0.5, y: 0.5 },
+            prompt: character.positive, uc: character.negative, center: centerOf(character),
         }));
         parameters.reference_image_multiple = [];
         parameters.reference_information_extracted_multiple = [];

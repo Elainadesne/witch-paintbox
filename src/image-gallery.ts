@@ -1,6 +1,6 @@
 import { openAIImageComplexityLabel, supportsOpenAIImageComplexity } from './openai-image.js';
 import type { ImageHistoryEntry } from './image-history.js';
-import type { CharacterPrompt } from './image-prompt.js';
+import { normalizeCharacterCenter, type CharacterPrompt } from './image-prompt.js';
 import { NAI_MODELS, NAI_SAMPLERS, NAI_SCHEDULES } from './novelai.js';
 import { imageFileExtension } from './raster-image.js';
 
@@ -19,14 +19,20 @@ export function galleryPromptEditFromEntry(entry: ImageHistoryEntry): GalleryPro
   return {
     positive: entry.positive,
     negative: !entry.provider || entry.provider === 'novelai' ? entry.negative : '',
-    characters: (entry.characters ?? []).map(character => ({ positive: character.positive, negative: character.negative })),
+    characters: (entry.characters ?? []).map(character => ({
+      positive: character.positive,
+      negative: character.negative,
+      ...(character.center ? { center: { x: character.center.x, y: character.center.y } } : {}),
+    })),
   };
 }
 
 export function galleryPromptEquals(a: GalleryPromptEdit, b: GalleryPromptEdit): boolean {
   if (a.positive !== b.positive || a.negative !== b.negative || a.characters.length !== b.characters.length) return false;
   return a.characters.every((character, index) => character.positive === b.characters[index].positive
-    && character.negative === b.characters[index].negative);
+    && character.negative === b.characters[index].negative
+    && character.center?.x === b.characters[index].center?.x
+    && character.center?.y === b.characters[index].center?.y);
 }
 
 export function hasGalleryPromptContent(edit: GalleryPromptEdit): boolean {
@@ -116,7 +122,12 @@ export function createImageGallery(summary: string, signal: AbortSignal, handler
     .wp-gallery button.wp-gallery-btn-primary { min-height: 32px; padding: 5px 12px; border: 1px solid #89682f; border-radius: 4px; background: #89682f; color: #fffaf0; font-size: 12px; }
     .wp-gallery button.wp-gallery-btn-primary:hover:not(:disabled) { background: #745624; border-color: #745624; }
     .wp-gallery-prompt { margin-top: 14px; }
+    .wp-gallery-prompt-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; margin-bottom: 6px; }
     .wp-gallery-prompt h4, .wp-gallery-prompt label { display: block; margin: 0 0 6px; font-size: 12px; font-weight: 500; color: #756b5b; }
+    .wp-gallery-prompt-head label { margin: 0; }
+    .wp-gallery-coord-group { display: inline-flex; align-items: center; gap: 6px; color: #756b5b; font-size: 11px; }
+    .wp-gallery-coord-input { width: 58px; padding: 2px 6px; border: 1px solid #d5cab4; border-radius: 4px; background: #fdfaf2; color: #3c3931; font: 12px/1.4 system-ui, sans-serif; font-variant-numeric: tabular-nums; }
+    .wp-gallery-coord-input:focus { border-color: #89682f; outline: none; box-shadow: 0 0 0 2px #89682f24; }
     .wp-gallery-prompt pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.65 system-ui, sans-serif; color: inherit; background: transparent; border: 0; padding: 0; }
     .wp-gallery-prompt-input { display: block; width: 100%; min-height: 74px; padding: 8px 10px; border: 1px solid #d5cab4; border-radius: 4px; background: #fdfaf2; color: #3c3931; font: 12px/1.6 system-ui, sans-serif; resize: vertical; }
     .wp-gallery-prompt-input:focus { border-color: #89682f; outline: none; box-shadow: 0 0 0 2px #89682f24; }
@@ -194,7 +205,7 @@ export function createImageGallery(summary: string, signal: AbortSignal, handler
     original: GalleryPromptEdit;
     positiveInput: HTMLTextAreaElement;
     negativeInput: HTMLTextAreaElement | null;
-    characterInputs: Array<{ positive: HTMLTextAreaElement; negative: HTMLTextAreaElement }>;
+    characterInputs: Array<{ positive: HTMLTextAreaElement; negative: HTMLTextAreaElement; x: HTMLInputElement; y: HTMLInputElement }>;
     hint: HTMLElement;
     resetButton: HTMLButtonElement;
     applyButton: HTMLButtonElement;
@@ -217,15 +228,34 @@ export function createImageGallery(summary: string, signal: AbortSignal, handler
     status.dataset.error = String(error);
   }
 
-  function readPromptEdit(): GalleryPromptEdit | null {
+  function readPromptEdit(): { edit: GalleryPromptEdit; invalidCoordIndex: number } | null {
     if (!promptEditor) return null;
-    return {
-      positive: promptEditor.positiveInput.value,
-      negative: promptEditor.negativeInput?.value ?? '',
-      characters: promptEditor.characterInputs.map(item => ({
+    let invalidCoordIndex = -1;
+    const characters = promptEditor.characterInputs.map((item, index) => {
+      const xText = item.x.value.trim();
+      const yText = item.y.value.trim();
+      let center: CharacterPrompt['center'];
+      if (xText !== '' || yText !== '') {
+        if (xText === '' || yText === '') {
+          if (invalidCoordIndex < 0) invalidCoordIndex = index;
+        } else {
+          center = normalizeCharacterCenter({ x: Number(xText), y: Number(yText) });
+          if (!center && invalidCoordIndex < 0) invalidCoordIndex = index;
+        }
+      }
+      return {
         positive: item.positive.value,
         negative: item.negative.value,
-      })),
+        ...(center ? { center } : {}),
+      };
+    });
+    return {
+      edit: {
+        positive: promptEditor.positiveInput.value,
+        negative: promptEditor.negativeInput?.value ?? '',
+        characters,
+      },
+      invalidCoordIndex,
     };
   }
 
@@ -235,8 +265,8 @@ export function createImageGallery(summary: string, signal: AbortSignal, handler
     regenerateButton.disabled = !canRegenerate || !hasCurrent || busy || deletingId !== null;
     regenerateButton.textContent = busy ? '绘制中…' : '再次生图';
     if (promptEditor) {
-      const current = readPromptEdit()!;
-      const dirty = !galleryPromptEquals(current, promptEditor.original);
+      const parsed = readPromptEdit()!;
+      const dirty = parsed.invalidCoordIndex >= 0 || !galleryPromptEquals(parsed.edit, promptEditor.original);
       promptEditor.hint.dataset.dirty = String(dirty);
       promptEditor.hint.textContent = dirty
         ? '提示词已修改，点击右侧即可按新提示词重绘（不会重复叠加画师串）。'
@@ -256,7 +286,8 @@ export function createImageGallery(summary: string, signal: AbortSignal, handler
       const promptFields: [string, string][] = [[characterPrompts.length ? '全局正面提示词' : '正面提示词', original.positive]];
       if (hasNegative) promptFields.push([characterPrompts.length ? '全局负面提示词' : '负面提示词', original.negative]);
       characterPrompts.forEach((character, index) => {
-        promptFields.push([`角色 ${index + 1} · 正面提示词`, character.positive]);
+        const coord = character.center ? ` · 位置 (${character.center.x}, ${character.center.y})` : '';
+        promptFields.push([`角色 ${index + 1}${coord} · 正面提示词`, character.positive]);
         promptFields.push([`角色 ${index + 1} · 负面提示词`, character.negative]);
       });
       prompts.replaceChildren(...promptFields.map(([label, value]) => {
@@ -290,7 +321,7 @@ export function createImageGallery(summary: string, signal: AbortSignal, handler
     actions.append(resetButton, applyButton);
     toolbar.append(hint, actions);
 
-    const makeField = (labelText: string, value: string, fieldKey: string): { section: HTMLElement; textarea: HTMLTextAreaElement } => {
+    const makeField = (labelText: string, value: string, fieldKey: string): { section: HTMLElement; label: HTMLLabelElement; textarea: HTMLTextAreaElement } => {
       const section = document.createElement('section');
       section.className = 'wp-gallery-prompt';
       const id = `wp-gallery-prompt-${fieldKey}`;
@@ -305,7 +336,7 @@ export function createImageGallery(summary: string, signal: AbortSignal, handler
       textarea.value = value;
       textarea.addEventListener('input', () => syncActionControls(), { signal });
       section.append(label, textarea);
-      return { section, textarea };
+      return { section, label, textarea };
     };
 
     const nodes: HTMLElement[] = [toolbar];
@@ -317,11 +348,36 @@ export function createImageGallery(summary: string, signal: AbortSignal, handler
       negativeInput = negativeField.textarea;
       nodes.push(negativeField.section);
     }
-    const characterInputs: Array<{ positive: HTMLTextAreaElement; negative: HTMLTextAreaElement }> = [];
+    const characterInputs: Array<{ positive: HTMLTextAreaElement; negative: HTMLTextAreaElement; x: HTMLInputElement; y: HTMLInputElement }> = [];
     characterPrompts.forEach((character, index) => {
       const charPos = makeField(`角色 ${index + 1} · 正面提示词`, character.positive, `char-${index}-positive`);
+      const head = document.createElement('div');
+      head.className = 'wp-gallery-prompt-head';
+      const coordGroup = document.createElement('span');
+      coordGroup.className = 'wp-gallery-coord-group';
+      coordGroup.title = 'NAI 角色位置坐标（0～1，留空则由 AI 自动排布）';
+      const makeCoord = (axis: 'x' | 'y', value?: number): HTMLInputElement => {
+        const input = document.createElement('input');
+        input.type = 'number';
+        input.className = 'wp-gallery-coord-input';
+        input.min = '0';
+        input.max = '1';
+        input.step = '0.05';
+        input.inputMode = 'decimal';
+        input.placeholder = axis.toUpperCase();
+        input.dataset.promptField = `char-${index}-${axis}`;
+        input.setAttribute('aria-label', `角色 ${index + 1} ${axis.toUpperCase()} 坐标`);
+        input.value = value === undefined ? '' : String(value);
+        input.addEventListener('input', () => syncActionControls(), { signal });
+        return input;
+      };
+      const xInput = makeCoord('x', character.center?.x);
+      const yInput = makeCoord('y', character.center?.y);
+      coordGroup.append('位置 X', xInput, 'Y', yInput);
+      head.append(charPos.label, coordGroup);
+      charPos.section.prepend(head);
       const charNeg = makeField(`角色 ${index + 1} · 负面提示词`, character.negative, `char-${index}-negative`);
-      characterInputs.push({ positive: charPos.textarea, negative: charNeg.textarea });
+      characterInputs.push({ positive: charPos.textarea, negative: charNeg.textarea, x: xInput, y: yInput });
       nodes.push(charPos.section, charNeg.section);
     });
     prompts.replaceChildren(...nodes);
@@ -331,21 +387,29 @@ export function createImageGallery(summary: string, signal: AbortSignal, handler
       promptEditor.positiveInput.value = promptEditor.original.positive;
       if (promptEditor.negativeInput) promptEditor.negativeInput.value = promptEditor.original.negative;
       promptEditor.characterInputs.forEach((inputs, index) => {
-        inputs.positive.value = promptEditor!.original.characters[index]?.positive ?? '';
-        inputs.negative.value = promptEditor!.original.characters[index]?.negative ?? '';
+        const origin = promptEditor!.original.characters[index];
+        inputs.positive.value = origin?.positive ?? '';
+        inputs.negative.value = origin?.negative ?? '';
+        inputs.x.value = origin?.center ? String(origin.center.x) : '';
+        inputs.y.value = origin?.center ? String(origin.center.y) : '';
       });
       syncActionControls();
       message('已恢复为这张图原来的提示词。');
     }, { signal });
     applyButton.addEventListener('click', () => {
-      const edit = readPromptEdit();
-      if (!edit) return;
-      if (!hasGalleryPromptContent(edit)) {
+      const parsed = readPromptEdit();
+      if (!parsed) return;
+      if (parsed.invalidCoordIndex >= 0) {
+        message(`角色 ${parsed.invalidCoordIndex + 1} 的位置坐标 X / Y 需要同时填 0 到 1 之间的数字，或同时留空。`, true);
+        promptEditor?.characterInputs[parsed.invalidCoordIndex]?.x.focus();
+        return;
+      }
+      if (!hasGalleryPromptContent(parsed.edit)) {
         message('正面提示词不能为空，至少留一点画面描述再重绘吧。', true);
         promptEditor?.positiveInput.focus();
         return;
       }
-      void runRegenerate(edit);
+      void runRegenerate(parsed.edit);
     }, { signal });
   }
 

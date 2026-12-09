@@ -1,3 +1,4 @@
+import { normalizeCharacterCenter } from './image-prompt.js';
 import { validateOpenAIImageParameters } from './openai-image.js';
 import { validateGeminiImageParameters, validateGrokImageParameters, } from './aspect-image.js';
 /** Positive tags for display and manual character selection, not for recreating a request. */
@@ -318,7 +319,11 @@ function snapshot(value) {
                 || typeof character.negative !== 'string') {
                 throw new Error('图片历史里角色分栏格式不对，原本记录没动。');
             }
-            characters.push({ positive: character.positive, negative: character.negative });
+            const center = character.center === undefined ? undefined : normalizeCharacterCenter(character.center);
+            if (character.center !== undefined && !center) {
+                throw new Error('图片历史里角色坐标格式不对，原本记录没动。');
+            }
+            characters.push({ positive: character.positive, negative: character.negative, ...(center ? { center } : {}) });
         }
     }
     const common = {

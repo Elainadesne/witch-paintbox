@@ -51,6 +51,10 @@ export interface ImageSettings {
   activeArtistId: string;
   /** GPT / Gemini / Grok: attach saved character pictures for the characters a prompt names. */
   referenceImages: boolean;
+  /** NAI: strip comic/text-conflicting tags from global negative when the prompt is a comic/text scene. */
+  comicStripConflictingNegative: boolean;
+  /** NAI: artist tag weight multiplier (0..1) for comic/text scenes; 1 keeps full weight, 0 skips artist tags. */
+  comicArtistWeight: number;
 }
 
 export interface AllImageSettings {
@@ -74,6 +78,8 @@ export function defaultImageSettings(provider: ImageProvider = 'novelai'): Image
     artists: [],
     activeArtistId: '',
     referenceImages: true,
+    comicStripConflictingNegative: true,
+    comicArtistWeight: 1,
   };
 }
 
@@ -194,6 +200,8 @@ export function validateImageSettings(value: unknown): ImageSettings {
     activeArtistId: selectedId(source.activeArtistId, artists),
     // Settings saved before reference pictures existed start with them on.
     referenceImages: source.referenceImages === undefined ? true : boolean(source.referenceImages),
+    comicStripConflictingNegative: source.comicStripConflictingNegative === undefined ? true : boolean(source.comicStripConflictingNegative),
+    comicArtistWeight: source.comicArtistWeight === undefined ? 1 : Math.round(number(source.comicArtistWeight, 0, 1) * 100) / 100,
   };
 }
 

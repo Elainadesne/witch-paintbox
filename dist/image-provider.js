@@ -110,7 +110,10 @@ export async function generateConfiguredImage(settings, scene, signal, onProgres
     else {
         const model = snapshot.parameters.model;
         const characterLimit = model === 'nai-diffusion-3' ? 0 : model.startsWith('nai-diffusion-5') ? 22 : 6;
-        prompt = await prepareImagePrompt(scene, snapshot.negative, artistPositive, characterLimit);
+        prompt = await prepareImagePrompt(scene, snapshot.negative, artistPositive, characterLimit, {
+            stripConflictingNegative: snapshot.comicStripConflictingNegative,
+            artistWeight: snapshot.comicArtistWeight,
+        });
     }
     return generatePreparedImage(snapshot, prompt, signal, onProgress);
 }
@@ -123,7 +126,11 @@ export async function generateEditedImage(settings, prompt, signal, onProgress, 
     const edited = {
         positive: prompt.positive,
         negative: prompt.negative,
-        characters: prompt.characters.map(character => ({ positive: character.positive, negative: character.negative })),
+        characters: prompt.characters.map(character => ({
+            positive: character.positive,
+            negative: character.negative,
+            ...(character.center ? { center: { ...character.center } } : {}),
+        })),
     };
     if (isNaturalLanguageProvider(snapshot.provider) && snapshot.referenceImages && sceneForReferences.trim()) {
         const model = snapshot.provider === 'openai' ? snapshot.openaiParameters.model

@@ -23,6 +23,8 @@ export function defaultImageSettings(provider = 'novelai') {
         artists: [],
         activeArtistId: '',
         referenceImages: true,
+        comicStripConflictingNegative: true,
+        comicArtistWeight: 1,
     };
 }
 function invalid() {
@@ -150,6 +152,8 @@ export function validateImageSettings(value) {
         activeArtistId: selectedId(source.activeArtistId, artists),
         // Settings saved before reference pictures existed start with them on.
         referenceImages: source.referenceImages === undefined ? true : boolean(source.referenceImages),
+        comicStripConflictingNegative: source.comicStripConflictingNegative === undefined ? true : boolean(source.comicStripConflictingNegative),
+        comicArtistWeight: source.comicArtistWeight === undefined ? 1 : Math.round(number(source.comicArtistWeight, 0, 1) * 100) / 100,
     };
 }
 function sameConnection(left, right) {

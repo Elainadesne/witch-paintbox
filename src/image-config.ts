@@ -297,6 +297,19 @@ export class ImageConfig {
       void this.persist('settings');
       return;
     }
+    if (field.dataset.field === 'comicStripConflictingNegative' && field instanceof HTMLInputElement) {
+      settings.comicStripConflictingNegative = field.checked;
+      void this.persist('artist');
+      return;
+    }
+    if (field.dataset.field === 'comicArtistWeight' && field instanceof HTMLInputElement) {
+      if (field.value.trim() === '' || !field.checkValidity()) return;
+      const weight = Number(field.value);
+      if (!Number.isFinite(weight) || weight < 0 || weight > 1) return;
+      settings.comicArtistWeight = Math.round(weight * 100) / 100;
+      void this.persist('artist');
+      return;
+    }
     if (field.dataset.field === 'positive' || field.dataset.field === 'negative') {
       settings[field.dataset.field] = field.value;
       void this.persist('artist');

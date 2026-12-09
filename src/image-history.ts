@@ -1,5 +1,5 @@
 import type { ImageParameters } from './novelai.js';
-import type { CharacterPrompt } from './image-prompt.js';
+import { normalizeCharacterCenter, type CharacterPrompt } from './image-prompt.js';
 import { validateOpenAIImageParameters, type OpenAIImageParameters } from './openai-image.js';
 import {
   validateGeminiImageParameters, validateGrokImageParameters, type GeminiImageParameters, type GrokImageParameters,
@@ -266,7 +266,11 @@ function snapshot(value: unknown): ImageHistoryEntry {
         || typeof character.negative !== 'string') {
         throw new Error('图片历史里角色分栏格式不对，原本记录没动。');
       }
-      characters.push({ positive: character.positive, negative: character.negative });
+      const center = character.center === undefined ? undefined : normalizeCharacterCenter(character.center);
+      if (character.center !== undefined && !center) {
+        throw new Error('图片历史里角色坐标格式不对，原本记录没动。');
+      }
+      characters.push({ positive: character.positive, negative: character.negative, ...(center ? { center } : {}) });
     }
   }
   const common: ImageHistoryData = {
