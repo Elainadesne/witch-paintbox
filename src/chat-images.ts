@@ -3,9 +3,10 @@ import { hasPendingFrontendFrame, iframeNarrativeRoot, locateImageInsertionPoint
 import type { ImageMarker } from './image-markers.js';
 import { loadImageSettings } from './image-settings.js';
 import { loadModelSettings } from './model-settings.js';
-import { expectedImageSize, generateConfiguredImage, imageSettingsForMarker } from './image-provider.js';
+import { expectedImageSize, generateConfiguredImage, generateEditedImage, imageSettingsForMarker } from './image-provider.js';
+import type { ImageGenerationProgress } from './image-queue.js';
 import { createChatImageView } from './chat-image-view.js';
-import { createImageGallery, type GalleryImage } from './image-gallery.js';
+import { createImageGallery, type GalleryImage, type GalleryPromptEdit } from './image-gallery.js';
 import { loadImageHistory, saveImageHistory, deleteImageHistory, onImageHistoryChanged, historyWasDeleted, type ImageHistoryChange, type ImageHistoryEntry } from './image-history.js';
 import { markerEntries, type MarkerEntry } from './image-marker-history.js';
 import { imageFileExtension } from './raster-image.js';
@@ -256,7 +257,7 @@ export function bindChatImages(signal: AbortSignal): () => void {
 
   function imageSlot(marker: ImageMarker, message: AssistantMessage, key: string, historyKey: string | null): ImageControl {
     const controls = new AbortController();
-    const { slot, root, button, buttonLabel, regenerate, cancel, status, canvas, preview, image, placeholder, download, refreshTheme, setImageSize, veil } = createChatImageView(marker.summary, controls.signal);
+    const { slot, root, button, buttonLabel, regenerate, cancel, status, canvas, preview, image, placeholder, download, refreshTheme, setFrameState, setImageSize, veil } = createChatImageView(marker.summary, controls.signal);
     try {
       const settings = imageSettingsForMarker(loadImageSettings(), marker);
       const { width, height } = expectedImageSize(settings);
@@ -274,6 +275,7 @@ export function bindChatImages(signal: AbortSignal): () => void {
     const deleted = (entry: ImageHistoryEntry) => entry.createdAt < deletedBefore || deletedIds.has(entry.id);
     const gallery = createImageGallery(marker.summary, controls.signal, {
       onSelect(id) { selectedId = id; showSelected(); },
+      onRegenerate(edit) { return requestGeneration(undefined, edit); },
       async onDelete(id) {
         const index = history.findIndex(item => item.entry.id === id);
         if (index < 0) return;
@@ -288,6 +290,7 @@ export function bindChatImages(signal: AbortSignal): () => void {
         if (removed) URL.revokeObjectURL(removed.url);
         if (!request) {
           status.dataset.error = 'false';
+          setFrameState({ hasError: false });
           status.textContent = history.length ? `这张删掉了，还剩 ${history.length} 张` : '图删掉了，需要的话再点一次就能重画。';
         }
       },
@@ -310,6 +313,7 @@ export function bindChatImages(signal: AbortSignal): () => void {
       preview.hidden = download.hidden = !selected;
       placeholder.hidden = Boolean(selected);
       canvas.hidden = !selected && !request;
+      setFrameState({ hasImage: Boolean(selected) });
       if (selected) {
         image.src = download.href = selected.url;
         image.title = selected.entry.seed === undefined ? selected.entry.parameters.model : `种子 ${selected.entry.seed}`;
@@ -331,12 +335,16 @@ export function bindChatImages(signal: AbortSignal): () => void {
       history = entries.filter(entry => !deleted(entry)).map(entry => ({ entry, url: URL.createObjectURL(entry.blob) }));
       selectedId = history.at(-1)?.entry.id ?? null;
       showSelected();
-      if (!request) status.textContent = historyKey
-        ? history.length ? `已恢复 ${history.length} 张图片 · 点击查看历史` : ''
-        : '这一楼缺少唯一时间标记，图只临时挂在页面上，喜欢记得先点下载保存。';
+      if (!request) {
+        setFrameState({ hasError: false });
+        status.textContent = historyKey
+          ? history.length ? `已恢复 ${history.length} 张图片 · 点击查看历史` : ''
+          : '这一楼缺少唯一时间标记，图只临时挂在页面上，喜欢记得先点下载保存。';
+      }
     }).catch(error => {
       if (controls.signal.aborted) return;
       status.dataset.error = 'true';
+      setFrameState({ hasError: true });
       status.textContent = error instanceof Error ? error.message : '之前的图片记录没读出来。';
     }).finally(() => { historyLoaded = true; syncGenerationButtons(); });
 
@@ -350,7 +358,7 @@ export function bindChatImages(signal: AbortSignal): () => void {
       event.stopPropagation();
       request?.abort();
     }, { signal: controls.signal });
-    async function requestGeneration(autoSignal?: AbortSignal): Promise<void> {
+    async function requestGeneration(autoSignal?: AbortSignal, customPrompt?: GalleryPromptEdit): Promise<void> {
       if (autoSignal?.aborted || request || !isSlotConnected(slot) || !isCurrent(message, key)
         || closestFloor(slot)?.querySelector('textarea.edit_textarea')) return;
       const controller = new AbortController();
@@ -361,7 +369,10 @@ export function bindChatImages(signal: AbortSignal): () => void {
       phase = 'queued';
       syncGenerationButtons();
       status.dataset.error = 'false';
-      status.textContent = '正在加入队列…';
+      setFrameState({ hasError: false });
+      const initialStatus = customPrompt ? '正在按修改后的提示词加入队列…' : '正在加入队列…';
+      status.textContent = initialStatus;
+      gallery.setBusy(true, initialStatus);
       const pet = petTaskId();
       const source = autoSignal ? 'auto' : 'floor';
       const endPet = petEnd();
@@ -378,7 +389,7 @@ export function bindChatImages(signal: AbortSignal): () => void {
         if (!history.length) setImageSize(parameters.width, parameters.height);
         canvas.hidden = false;
         canvas.dataset.busy = 'true';
-        const result = await generateConfiguredImage(settings, marker.prompt, controller.signal, progress => {
+        const onProgress = (progress: ImageGenerationProgress) => {
           if (controls.signal.aborted || controller.signal.aborted) return;
           if (!isCurrent(message, key)) { controller.abort(); return; }
           if (autoSignal && progress.state === 'generating') {
@@ -391,11 +402,16 @@ export function bindChatImages(signal: AbortSignal): () => void {
           canvas.dataset.phase = phase;
           syncGenerationButtons();
           cancel.textContent = phase === 'queued' ? '取消排队' : '取消等待';
-          status.textContent = progress.state === 'queued' ? `排队等着画 · 第 ${progress.position} 位` : '正在画着呢…';
+          const text = progress.state === 'queued' ? `排队等着画 · 第 ${progress.position} 位` : '正在画着呢…';
+          status.textContent = text;
+          gallery.setBusy(true, text);
           emitPetEvent({ type: 'image', id: pet, source, phase: progress.state, floor: message.messageId,
             position: progress.state === 'queued' ? progress.position : undefined, columns: progress.columns,
             width: parameters.width, height: parameters.height });
-        }, settings.positive);
+        };
+        const result = customPrompt
+          ? await generateEditedImage(settings, customPrompt, controller.signal, onProgress, marker.prompt)
+          : await generateConfiguredImage(settings, marker.prompt, controller.signal, onProgress, settings.positive);
         // A native re-render can temporarily detach the slot without invalidating its request.
         if (controller.signal.aborted || controls.signal.aborted || !isCurrent(message, key)) {
           endPet({ ...petImage, result: 'dropped', paid: true, message: '' });
@@ -417,19 +433,26 @@ export function bindChatImages(signal: AbortSignal): () => void {
         } });
         cancel.hidden = true;
         status.textContent = '画好啦，正把图存进历史里…';
+        gallery.setBusy(true, status.textContent);
         try {
           await saving;
           const saved = historyKey
             ? `已保存 ${history.length} 张图片 · 点击查看历史`
             : '这一楼缺少唯一时间标记，图只临时挂在页面上，喜欢记得先点下载保存。';
-          if (!controls.signal.aborted) status.textContent = result.referenceNote ? `${saved} · ${result.referenceNote}` : saved;
+          const finalText = result.referenceNote ? `${saved} · ${result.referenceNote}` : saved;
+          if (!controls.signal.aborted) {
+            status.textContent = finalText;
+            gallery.setBusy(false, finalText);
+          }
           emitPetEvent({ type: 'history', id: pet, saved: true, pageOnly: !historyKey, message: saved });
         } catch (error) {
           const failed = `图画好了，不过没存进历史里：${error instanceof Error ? error.message : '浏览器存储写不进去。'}`;
           emitPetEvent({ type: 'history', id: pet, saved: false, message: failed });
           if (!controls.signal.aborted) {
             status.dataset.error = 'true';
+            setFrameState({ hasError: true });
             status.textContent = failed;
+            gallery.setBusy(false, failed, true);
           }
         } finally { saves.delete(entry.id); }
       } catch (error) {
@@ -437,10 +460,13 @@ export function bindChatImages(signal: AbortSignal): () => void {
           endPet({ ...petImage, result: 'dropped', serverMayContinue: phase !== 'queued', message: '' });
           return;
         }
-        status.dataset.error = String(!controller.signal.aborted);
+        const isError = !controller.signal.aborted;
+        status.dataset.error = String(isError);
+        setFrameState({ hasError: isError });
         status.textContent = controller.signal.aborted
           ? phase === 'queued' ? '撤出排队了。' : '不再等这张图了，不过对面的生成任务可能还在后台跑。'
           : error instanceof Error ? error.message : '这张没画出来，等会儿再点一次试试。';
+        gallery.setBusy(false, status.textContent, isError);
         endPet({ ...petImage, result: controller.signal.aborted ? 'cancelled' : 'failed', message: status.textContent ?? '',
           fault: controller.signal.aborted ? undefined : petFault(error), serverMayContinue: controller.signal.aborted && phase !== 'queued' });
       } finally {
@@ -448,6 +474,7 @@ export function bindChatImages(signal: AbortSignal): () => void {
         autoSignal?.removeEventListener('abort', cancelAutomatic);
         request = null;
         syncGenerationButtons();
+        gallery.setBusy(false);
         cancel.hidden = true;
         canvas.dataset.busy = 'false';
         delete canvas.dataset.phase;
@@ -658,7 +685,10 @@ export function bindChatImages(signal: AbortSignal): () => void {
     themeObserver.observe(element, { attributes: true, attributeFilter: ['class', 'style'] });
   }
   window.addEventListener('witch-paintbox:model-settings-changed', schedule, { signal });
-  window.addEventListener('witch-paintbox:preferences-changed', schedule, { signal });
+  window.addEventListener('witch-paintbox:preferences-changed', () => {
+    images.forEach(control => control.refreshTheme());
+    schedule();
+  }, { signal });
   window.addEventListener('storage', schedule, { signal });
   schedule();
   const stop = () => {

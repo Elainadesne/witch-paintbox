@@ -142,6 +142,38 @@ export async function generateConfiguredImage(
   return generatePreparedImage(snapshot, prompt, signal, onProgress);
 }
 
+/** Re-render using user-edited final prompts, keeping natural-language character references when enabled. */
+export async function generateEditedImage(
+  settings: ImageSettings,
+  prompt: PreparedImagePrompt,
+  signal: AbortSignal,
+  onProgress?: (progress: ImageGenerationProgress) => void,
+  sceneForReferences = '',
+): Promise<ConfiguredImageResult> {
+  signal.throwIfAborted();
+  const snapshot = { ...settings, connection: { ...settings.connection },
+    parameters: { ...settings.parameters }, openaiParameters: { ...settings.openaiParameters },
+    geminiParameters: { ...settings.geminiParameters }, grokParameters: { ...settings.grokParameters } };
+  const edited: ReferencedPrompt = {
+    positive: prompt.positive,
+    negative: prompt.negative,
+    characters: prompt.characters.map(character => ({ positive: character.positive, negative: character.negative })),
+  };
+  if (isNaturalLanguageProvider(snapshot.provider) && snapshot.referenceImages && sceneForReferences.trim()) {
+    const model = snapshot.provider === 'openai' ? snapshot.openaiParameters.model
+      : snapshot.provider === 'gemini' ? snapshot.geminiParameters.model : snapshot.grokParameters.model;
+    try {
+      const expanded = await resolveStoredAnchorPromptFields(sceneForReferences, { pictures: referenceImageLimit(snapshot.provider, model) });
+      if (expanded.references.length) {
+        const references = await prepareReferences(expanded.references, signal);
+        edited.references = references;
+        edited.referenceNote = referenceNote(references, expanded.skipped);
+      }
+    } catch { /* Edited final prompts still proceed without failing on stale anchor tokens. */ }
+  }
+  return generatePreparedImage(snapshot, edited, signal, onProgress);
+}
+
 /** Expected canvas for placeholders and pet events; Gemini / Grok are estimated from ratio and tier. */
 export function expectedImageSize(settings: ImageSettings): { width: number; height: number } {
   if (settings.provider === 'gemini') {

@@ -12,6 +12,11 @@ function frameTheme(): 'day' | 'night' {
   } catch { return 'day'; }
 }
 
+function frameHiddenPreference(): boolean {
+  try { return Boolean(currentPreferences().hideChatImageFrame); }
+  catch { return false; }
+}
+
 export function createChatImageView(summary: string, signal: AbortSignal) {
   const slot = document.createElement('div');
   slot.className = 'witch-paintbox-image';
@@ -64,8 +69,12 @@ export function createChatImageView(summary: string, signal: AbortSignal) {
     button { cursor: pointer; }
     button:disabled { cursor: wait; }
     button:focus-visible, a:focus-visible, summary:focus-visible { outline: 2px dashed var(--ink); outline-offset: 3px; }
-    /* 再次生图：一行带下划线的墨字 */
-    .regenerate { position: relative; justify-self: end; min-height: 32px; padding: 4px 2px; border: 0; border-radius: 0; background: linear-gradient(currentColor, currentColor) 0 calc(100% - 4px) / 100% 1px no-repeat; color: var(--wash-ink); font: 13px/1.4 var(--kai); letter-spacing: .14em; white-space: nowrap; transition: transform 160ms ease, color 160ms ease; }
+    /* 再次生图与隐藏画框：一行带下划线的墨字 */
+    .summary-actions { display: inline-flex; align-items: center; gap: 12px; justify-self: end; }
+    .regenerate, .hide-frame { position: relative; min-height: 32px; padding: 4px 2px; border: 0; border-radius: 0; background: linear-gradient(currentColor, currentColor) 0 calc(100% - 4px) / 100% 1px no-repeat; font: 13px/1.4 var(--kai); letter-spacing: .14em; white-space: nowrap; transition: transform 160ms ease, color 160ms ease; }
+    .regenerate { color: var(--wash-ink); }
+    .hide-frame { color: var(--muted); background-size: 0 1px; transition: background-size 260ms var(--ease), color 160ms ease; }
+    .hide-frame:hover { color: var(--ink); background-size: 100% 1px; }
     .regenerate:hover:not(:disabled) { color: var(--ink); transform: translateY(-1px); }
     .regenerate:disabled { color: var(--muted); background-size: 0 1px; }
     .scene-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; width: 100%; padding-top: 12px; min-width: 0; contain: inline-size; }
@@ -93,6 +102,24 @@ export function createChatImageView(summary: string, signal: AbortSignal) {
     .placeholder::before { content: ''; position: absolute; width: 42%; aspect-ratio: 1.4; border-radius: 46% 54% 40% 60% / 60% 46% 54% 40%; background: var(--wash-soft); }
     .canvas[data-phase="generating"] .placeholder::before { animation: bloom 2.6s ease-in-out infinite; }
     .canvas[data-phase="generating"] .placeholder { animation: breathe 2.6s ease-in-out infinite; }
+    /* 纯图模式角落半透明还原按钮 */
+    .restore-frame { position: absolute; top: 8px; right: 8px; z-index: 3; display: grid; place-items: center; width: 30px; height: 30px; padding: 0; border: 1px solid #ffffff38; border-radius: 999px; background: #1e161088; color: #fffaf0; backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); opacity: .28; transition: opacity 180ms ease, background-color 180ms ease, transform 160ms ease; }
+    .restore-frame svg { width: 15px; height: 15px; display: block; pointer-events: none; }
+    .canvas:hover .restore-frame, .restore-frame:hover, .restore-frame:focus-visible { opacity: .94; background: #1e1610c8; }
+    .restore-frame:active { transform: scale(.94); }
+    @media (hover: none) { .restore-frame { opacity: .62; } }
+    /* 纯图模式：隐藏水彩纸画框、胶带、画题、底部再绘按钮与常态页脚 */
+    :host([data-frameless="true"]) { min-width: min(100%, min(var(--image-width), 78vh * var(--image-ratio))); }
+    :host([data-frameless="true"]) figure { padding: 0; filter: none; }
+    :host([data-frameless="true"]) figure::before,
+    :host([data-frameless="true"]) figure::after,
+    :host([data-frameless="true"]) .tape,
+    :host([data-frameless="true"]) .scene > summary,
+    :host([data-frameless="true"]) .generate { display: none; }
+    :host([data-frameless="true"]) .scene-body { padding-top: 0; gap: 0; }
+    :host([data-frameless="true"]) .canvas { margin: 0; background: transparent; box-shadow: none; border-radius: 4px; }
+    :host([data-frameless="true"]) .footer { display: none; }
+    :host([data-frameless="true"][data-busy="true"]) .footer { display: flex; justify-content: center; padding: 6px 2px 0; }
     .footer, .actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 18px; }
     .footer { justify-content: space-between; contain: inline-size; padding: 4px 2px 0; color: var(--muted); font: .8em/1.6 var(--kai); letter-spacing: .06em; }
     .footer:has(.status:empty):not(:has(.actions > :not([hidden]))) { display: none; }
@@ -107,15 +134,16 @@ export function createChatImageView(summary: string, signal: AbortSignal) {
     @keyframes breathe { 50% { opacity: .9; } }
     @keyframes bloom { 0%, 100% { transform: scale(.7) rotate(0deg); opacity: .6; } 50% { transform: scale(1.25) rotate(8deg); opacity: 1; } }
     @media (prefers-reduced-motion: reduce) { .placeholder, .placeholder::before { animation: none !important; } .preview img { transition: none; } }
-    @media (max-width: 480px) { :host { --frame-inset: 10px; } .tape { width: 84px; height: 18px; top: -7px; } .title { font-size: 1em; } .footer { gap: 2px 14px; } .status { flex-basis: 100%; } }
+    @media (max-width: 480px) { :host { --frame-inset: 10px; } .tape { width: 84px; height: 18px; top: -7px; } .title { font-size: 1em; } .summary-actions { gap: 8px; } .footer { gap: 2px 14px; } .status { flex-basis: 100%; } }
   </style>
   <figure>
     <span class="tape" aria-hidden="true"></span>
     <details class="scene" open>
-    <summary title="点击画题收起或展开图片"><span class="heading"><span class="label">画题</span><span class="title"></span></span><button type="button" class="regenerate" title="再次生成此画题的图片">再次生图</button></summary>
+    <summary title="点击画题收起或展开图片"><span class="heading"><span class="label">画题</span><span class="title"></span></span><span class="summary-actions"><button type="button" class="hide-frame" title="隐藏画框与标题，仅显示纯图" hidden>隐藏画框</button><button type="button" class="regenerate" title="再次生成此画题的图片">再次生图</button></span></summary>
     <div class="scene-body">
     <div class="canvas" hidden>
       <button type="button" class="preview" aria-label="全屏查看图片与历史" hidden><img></button>
+      <button type="button" class="restore-frame" title="显示画框与标题" aria-label="显示画框与标题" hidden><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="1.5"/><line x1="2" y1="6" x2="14" y2="6"/><circle cx="5.2" cy="9.4" r="1"/><path d="M3.5 12l2.8-2.2 2.2 1.8 2-1.6 2 2"/></svg></button>
       <span class="placeholder" aria-hidden="true">✦</span>
     </div>
     <button type="button" class="generate"><span class="ornament" aria-hidden="true">✦</span><span class="generate-label">生成图片</span></button>
@@ -126,10 +154,19 @@ export function createChatImageView(summary: string, signal: AbortSignal) {
     </div>
   </figure>`;
   // The marker parser has already identified the bracketed summary as the title.
+  const scene = root.querySelector<HTMLDetailsElement>('.scene')!;
   root.querySelector('.title')!.textContent = summary;
   root.querySelector('.scene > summary')!.addEventListener('click', event => event.stopPropagation(), { signal });
   const button = root.querySelector<HTMLButtonElement>('.generate')!;
+  const hideFrame = root.querySelector<HTMLButtonElement>('.hide-frame')!;
+  const restoreFrame = root.querySelector<HTMLButtonElement>('.restore-frame')!;
   const regenerate = root.querySelector<HTMLButtonElement>('.regenerate')!;
+  hideFrame.setAttribute('aria-label', `隐藏画框：${summary}`);
+  hideFrame.addEventListener('keydown', event => event.stopPropagation(), { signal });
+  hideFrame.addEventListener('keyup', event => event.stopPropagation(), { signal });
+  restoreFrame.setAttribute('aria-label', `显示画框与标题：${summary}`);
+  restoreFrame.addEventListener('keydown', event => event.stopPropagation(), { signal });
+  restoreFrame.addEventListener('keyup', event => event.stopPropagation(), { signal });
   regenerate.setAttribute('aria-label', `再次生图：${summary}`);
   regenerate.addEventListener('keydown', event => event.stopPropagation(), { signal });
   regenerate.addEventListener('keyup', event => event.stopPropagation(), { signal });
@@ -145,6 +182,39 @@ export function createChatImageView(summary: string, signal: AbortSignal) {
   image.alt = summary;
   image.loading = 'lazy';
   image.decoding = 'async';
+  let globalHidden = frameHiddenPreference();
+  let localHidden: boolean | null = null;
+  let hasImage = false;
+  let hasError = false;
+  const syncFrameMode = () => {
+    const nextGlobal = frameHiddenPreference();
+    if (nextGlobal !== globalHidden) {
+      globalHidden = nextGlobal;
+      localHidden = null;
+    }
+    const frameless = hasImage && !hasError && (localHidden ?? globalHidden);
+    slot.dataset.frameless = String(frameless);
+    if (frameless && !scene.open) scene.open = true;
+    hideFrame.hidden = !hasImage;
+    restoreFrame.hidden = !frameless;
+  };
+  const setFrameState = (next: { hasImage?: boolean; hasError?: boolean }) => {
+    if (next.hasImage !== undefined) hasImage = next.hasImage;
+    if (next.hasError !== undefined) hasError = next.hasError;
+    syncFrameMode();
+  };
+  hideFrame.addEventListener('click', event => {
+    event.preventDefault();
+    event.stopPropagation();
+    localHidden = true;
+    syncFrameMode();
+  }, { signal });
+  restoreFrame.addEventListener('click', event => {
+    event.preventDefault();
+    event.stopPropagation();
+    localHidden = false;
+    syncFrameMode();
+  }, { signal });
   const setImageSize = (width: number, height: number) => {
     if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return;
     slot.style.setProperty('--image-ratio', String(width / height));
@@ -155,7 +225,9 @@ export function createChatImageView(summary: string, signal: AbortSignal) {
     if (!slot.isConnected) return;
     const theme = frameTheme();
     if (slot.dataset.theme !== theme) slot.dataset.theme = theme;
+    syncFrameMode();
   };
+  syncFrameMode();
   // The desktop pet hides a new picture while it flies in; the frame shows it again after 4 s at the latest.
   let veils = 0;
   const veil = () => {
@@ -167,5 +239,5 @@ export function createChatImageView(summary: string, signal: AbortSignal) {
   };
   slot.addEventListener('pointerenter', refreshTheme, { signal });
   slot.addEventListener('focusin', refreshTheme, { signal });
-  return { slot, root, button, buttonLabel, regenerate, cancel, status, canvas, preview, image, placeholder, download, refreshTheme, setImageSize, veil };
+  return { slot, root, button, buttonLabel, regenerate, hideFrame, restoreFrame, cancel, status, canvas, preview, image, placeholder, download, refreshTheme, setFrameState, setImageSize, veil };
 }

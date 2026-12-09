@@ -212,6 +212,10 @@ function preferencesView(settings: Settings): string {
       <select name="paintboxTheme" aria-label="画匣色调">${[['auto', '跟随酒馆'], ['day', '日间'], ['night', '夜间']].map(([value, label]) => `<option value="${value}"${settings.paintboxTheme === value ? ' selected' : ''}>${label}</option>`).join('')}</select>
     </label>
     <label class="preference-row">
+      <span><strong>正文隐藏画框和标题</strong><span>开启后，正文里已画好的配图只显示纯图片，隐藏水彩画框、画题与底部按钮；点图片照常全屏看历史、改词重绘或再次生图，右上角半透明按钮也能随时展开画框。未生图或出错时会保留操作按钮。</span></span>
+      <input type="checkbox" name="hideChatImageFrame" ${settings.hideChatImageFrame ? 'checked' : ''}>
+    </label>
+    <label class="preference-row">
       <span><strong>回到上次页面</strong><span>下次打开画匣接着上次那一页继续看；关掉的话每次都回到“开始使用”。</span></span>
       <input type="checkbox" name="rememberPage" ${settings.rememberPage ? 'checked' : ''}>
     </label>

@@ -59,7 +59,7 @@ function preferences(value) {
             throw new Error('最大同时生图数只能填 1 到 4 的整数。');
         optional.imageConcurrency = concurrency;
     }
-    for (const name of ['petLines', 'petMotion', 'petAway']) {
+    for (const name of ['petLines', 'petMotion', 'petAway', 'hideChatImageFrame']) {
         const value = source[name];
         if (value === undefined)
             continue;

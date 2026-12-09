@@ -1,6 +1,8 @@
 import { imageChatContext, watchChatRendering } from './chat-host.js';
-import { loadImageHistoryPage, loadImageHistoryCategories, deleteImageHistory, historyScope, historySourceName, historyTitle, historyWasDeleted, onImageHistoryChanged } from './image-history.js';
-import { createImageGallery, gallerySelectionAfterUpdate } from './image-gallery.js';
+import { loadImageHistoryPage, loadImageHistoryCategories, deleteImageHistory, saveImageHistory, historyScope, historySourceName, historyTitle, historyWasDeleted, onImageHistoryChanged } from './image-history.js';
+import { createImageGallery, galleryPromptEditFromEntry, gallerySelectionAfterUpdate } from './image-gallery.js';
+import { generateConfiguredImage, generateEditedImage } from './image-provider.js';
+import { loadImageSettings } from './image-settings.js';
 /** A bounded page of local images. Switching pages releases every old object URL. */
 export class ImageReview {
     container = null;
@@ -73,6 +75,8 @@ export class ImageReview {
         }, { signal });
         this.stopHistory = onImageHistoryChanged(change => {
             if (change.savedId) {
+                if (this.items.some(item => item.entry.id === change.savedId))
+                    return;
                 if (!this.gallery?.element.open && this.cursors.length === 1)
                     void this.load(true);
                 else
@@ -266,6 +270,49 @@ export class ImageReview {
                 }
             },
             onDelete: async (next) => { await deleteImageHistory(next); },
+            onRegenerate: async (edit) => {
+                const current = this.items.find(item => item.entry.id === this.selectedId)?.entry;
+                const signal = this.galleryController?.signal;
+                if (!current || !signal || signal.aborted)
+                    return;
+                const settings = loadImageSettings();
+                const onProgress = (progress) => {
+                    if (signal.aborted)
+                        return;
+                    gallery.setBusy(true, progress.state === 'queued' ? `排队等着画 · 第 ${progress.position} 位` : '正在画着呢…');
+                };
+                const result = edit
+                    ? await generateEditedImage(settings, edit, signal, onProgress, current.scenePrompt ?? '')
+                    : current.scenePrompt
+                        ? await generateConfiguredImage(settings, current.scenePrompt, signal, onProgress, settings.positive)
+                        : await generateEditedImage(settings, galleryPromptEditFromEntry(current), signal, onProgress);
+                if (signal.aborted)
+                    return;
+                const nextEntry = {
+                    id: `${Date.now().toString(36)}-${crypto.getRandomValues(new Uint32Array(2)).join('-')}`,
+                    ...result,
+                    markerKey: current.markerKey,
+                    createdAt: Date.now(),
+                    scenePrompt: current.scenePrompt,
+                    title: current.title,
+                    sourceName: current.sourceName,
+                };
+                const nextItem = { entry: nextEntry, url: URL.createObjectURL(result.blob) };
+                this.items = [nextItem, ...this.items];
+                this.selectedId = nextEntry.id;
+                gallery.setSummary(historyTitle(nextEntry));
+                gallery.setImages(this.items, nextEntry.id);
+                this.render();
+                gallery.setBusy(true, '画好啦，正把图存进历史里…');
+                try {
+                    await saveImageHistory(nextEntry);
+                    const saved = result.referenceNote ? `新图已经存进历史里了 · ${result.referenceNote}` : '新图已经存进历史里了。';
+                    gallery.setBusy(false, saved);
+                }
+                catch (error) {
+                    gallery.setBusy(false, `图画好了，不过没存进历史里：${error instanceof Error ? error.message : '浏览器存储写不进去。'}`, true);
+                }
+            },
         });
         this.gallery = gallery;
         this.container.append(gallery.element);

@@ -29,6 +29,8 @@ export interface Settings {
   petPlacement: PetPlacement | null;
   /** 画匣色调：跟随酒馆主题、日间或夜间 */
   paintboxTheme: PaintboxTheme;
+  /** 正文默认隐藏画框和画题，仅显示纯图 */
+  hideChatImageFrame: boolean;
   /** 这些标签包住的内容不参与配图：指定插图里不可选，AI 生图也不会插在里面 */
   excludedTags: string[];
   /** 预设显示排版：分类开关台或发送顺序编排 */
@@ -68,7 +70,7 @@ export interface TavernContext {
 
 export function defaultSettings(): Settings {
   return { rememberPage: false, rememberPosition: true, lastPage: 'guide', position: null,
-    imageRetentionDays: 0, autoProcessReplies: false, autoGenerateImages: false, autoImageDelay: 1, imageConcurrency: 1, petLines: true, petMotion: true, petScale: 1, petAway: false, petPlacement: null, paintboxTheme: 'auto', excludedTags: [...DEFAULT_EXCLUDED_TAGS], presetLayout: 'groups' };
+    imageRetentionDays: 0, autoProcessReplies: false, autoGenerateImages: false, autoImageDelay: 1, imageConcurrency: 1, petLines: true, petMotion: true, petScale: 1, petAway: false, petPlacement: null, paintboxTheme: 'auto', hideChatImageFrame: false, excludedTags: [...DEFAULT_EXCLUDED_TAGS], presetLayout: 'groups' };
 }
 
 export const MAX_AUTO_IMAGE_DELAY = 60;
@@ -127,6 +129,7 @@ export function readSettings(context: TavernContext): Settings {
   if (typeof saved.petAway === 'boolean') settings.petAway = saved.petAway;
   settings.petPlacement = readPetPlacement(saved.petPlacement);
   if (isPaintboxTheme(saved.paintboxTheme)) settings.paintboxTheme = saved.paintboxTheme;
+  if (typeof saved.hideChatImageFrame === 'boolean') settings.hideChatImageFrame = saved.hideChatImageFrame;
   settings.excludedTags = readExcludedTags(saved.excludedTags) ?? settings.excludedTags;
   if (saved.presetLayout === 'groups' || saved.presetLayout === 'order') settings.presetLayout = saved.presetLayout;
   if (isPageId(saved.lastPage)) settings.lastPage = saved.lastPage;

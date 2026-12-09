@@ -1,4 +1,4 @@
-import { expectedImageSize, generateConfiguredImage, imageSettingsForMarker } from './image-provider.js';
+import { expectedImageSize, generateConfiguredImage, generateEditedImage, imageSettingsForMarker } from './image-provider.js';
 import { loadImageSettings } from './image-settings.js';
 import { imageChatContext } from './chat-host.js';
 import { createImageGallery } from './image-gallery.js';
@@ -23,6 +23,7 @@ export function createSifangImageControl(entry, root, hooks) {
     const historyKey = entry.historyKey;
     const gallery = createImageGallery(entry.marker.summary, controller.signal, {
         onSelect(id) { selectedId = id; show(); },
+        onRegenerate(edit) { return generate(undefined, edit); },
         async onDelete(id) {
             const index = history.findIndex(item => item.entry.id === id);
             if (index < 0)
@@ -79,7 +80,7 @@ export function createSifangImageControl(entry, root, hooks) {
         selectedId = history.at(-1)?.entry.id ?? null;
         report(history.length ? `已恢复 ${history.length} 张图片 · 点击查看历史` : '');
     }).catch(error => report(error instanceof Error ? error.message : '图片历史读取失败。'));
-    async function generate(autoSignal) {
+    async function generate(autoSignal, customPrompt) {
         if (controller.signal.aborted || request || autoSignal?.aborted || !hooks.current())
             return;
         const job = new AbortController();
@@ -88,7 +89,9 @@ export function createSifangImageControl(entry, root, hooks) {
         autoSignal?.addEventListener('abort', cancel, { once: true });
         request = job;
         phase = 'queued';
-        report('正在加入队列…');
+        const initialStatus = customPrompt ? '正在按修改后的提示词加入队列…' : '正在加入队列…';
+        report(initialStatus);
+        gallery.setBusy(true, initialStatus);
         const pet = petTaskId();
         const source = autoSignal ? 'auto' : 'floor';
         const floor = hooks.floor();
@@ -106,7 +109,7 @@ export function createSifangImageControl(entry, root, hooks) {
                 job.abort();
                 job.signal.throwIfAborted();
             }
-            const result = await generateConfiguredImage(settings, entry.marker.prompt, job.signal, progress => {
+            const onProgress = (progress) => {
                 if (!hooks.current() || (progress.state === 'generating' && hooks.pending())) {
                     job.abort();
                     return;
@@ -116,11 +119,16 @@ export function createSifangImageControl(entry, root, hooks) {
                     return;
                 }
                 phase = progress.state;
-                report(progress.state === 'queued' ? `排队等着画 · 第 ${progress.position} 位` : '正在画着呢…');
+                const text = progress.state === 'queued' ? `排队等着画 · 第 ${progress.position} 位` : '正在画着呢…';
+                report(text);
+                gallery.setBusy(true, text);
                 emitPetEvent({ type: 'image', id: pet, source, phase: progress.state, floor,
                     position: progress.state === 'queued' ? progress.position : undefined, columns: progress.columns,
                     width: parameters.width, height: parameters.height });
-            }, settings.positive);
+            };
+            const result = customPrompt
+                ? await generateEditedImage(settings, customPrompt, job.signal, onProgress, entry.marker.prompt)
+                : await generateConfiguredImage(settings, entry.marker.prompt, job.signal, onProgress, settings.positive);
             await awaitSifangChatRefresh();
             if (job.signal.aborted || controller.signal.aborted || !hooks.current()) {
                 endPet({ ...petImage, result: 'dropped', paid: true, message: '' });
@@ -136,6 +144,7 @@ export function createSifangImageControl(entry, root, hooks) {
             history.push({ entry: item, url: URL.createObjectURL(item.blob) });
             selectedId = item.id;
             report('画好啦，正把图存进历史里…');
+            gallery.setBusy(true, '画好啦，正把图存进历史里…');
             const place = hooks.watch();
             setTimeout(place.stop, 8000);
             endPet({ ...petImage, result: 'done', message: '', picture: {
@@ -144,12 +153,15 @@ export function createSifangImageControl(entry, root, hooks) {
             try {
                 await save;
                 const saved = historyKey ? `存好 ${history.length} 张图 · 点图能翻历史` : '图只临时挂在当前页面上，喜欢记得先下载保存。';
-                report(saved);
+                const finalText = result.referenceNote ? `${saved} · ${result.referenceNote}` : saved;
+                report(finalText);
+                gallery.setBusy(false, finalText);
                 emitPetEvent({ type: 'history', id: pet, saved: true, pageOnly: !historyKey, message: saved });
             }
             catch (error) {
                 const failed = `图画好了，不过没存进历史里：${error instanceof Error ? error.message : '浏览器存储写不进去。'}`;
                 report(failed);
+                gallery.setBusy(false, failed, true);
                 emitPetEvent({ type: 'history', id: pet, saved: false, message: failed });
             }
             finally {
@@ -162,7 +174,9 @@ export function createSifangImageControl(entry, root, hooks) {
                 return;
             }
             const cancelled = job.signal.aborted;
-            report(cancelled ? '不再等这张图了，不过对面的生成任务可能还在后台跑。' : error instanceof Error ? error.message : '这张没画出来，等会儿再点一次试试。');
+            const text = cancelled ? '不再等这张图了，不过对面的生成任务可能还在后台跑。' : error instanceof Error ? error.message : '这张没画出来，等会儿再点一次试试。';
+            report(text);
+            gallery.setBusy(false, text, !cancelled);
             endPet({ ...petImage, result: cancelled ? 'cancelled' : 'failed', message: status,
                 fault: cancelled ? undefined : petFault(error), serverMayContinue: cancelled && phase !== 'queued' });
         }
@@ -172,6 +186,7 @@ export function createSifangImageControl(entry, root, hooks) {
             autoSignal?.removeEventListener('abort', cancel);
             request = null;
             phase = 'idle';
+            gallery.setBusy(false);
             show();
         }
     }

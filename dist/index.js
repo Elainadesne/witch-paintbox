@@ -68,7 +68,7 @@ async function mount() {
                 floating?.reset();
             for (const input of Array.from(content.querySelectorAll('.preference-row input'))) {
                 if (input.name === 'rememberPage' || input.name === 'rememberPosition' || input.name === 'autoProcessReplies' || input.name === 'autoGenerateImages'
-                    || input.name === 'petLines' || input.name === 'petMotion')
+                    || input.name === 'petLines' || input.name === 'petMotion' || input.name === 'hideChatImageFrame')
                     input.checked = settings[input.name];
             }
             const delay = content.querySelector('[name="autoImageDelay"]');
@@ -531,7 +531,7 @@ async function mount() {
                 persist();
                 return;
             }
-            if (!(input instanceof HTMLInputElement) || !['rememberPage', 'rememberPosition', 'autoProcessReplies', 'autoGenerateImages', 'petLines', 'petMotion'].includes(input.name))
+            if (!(input instanceof HTMLInputElement) || !['rememberPage', 'rememberPosition', 'autoProcessReplies', 'autoGenerateImages', 'petLines', 'petMotion', 'hideChatImageFrame'].includes(input.name))
                 return;
             if (transfer.isApplying) {
                 input.checked = settings[input.name];
@@ -554,6 +554,8 @@ async function mount() {
                 settings.petLines = input.checked;
             if (input.name === 'petMotion')
                 settings.petMotion = input.checked;
+            if (input.name === 'hideChatImageFrame')
+                settings.hideChatImageFrame = input.checked;
             persist();
             showWorkflowStatus();
             content.querySelector('[data-feedback]').textContent = '改完就会自动存好，不用另找保存键。';

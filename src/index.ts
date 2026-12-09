@@ -64,7 +64,7 @@ async function mount() {
       else floating?.reset();
       for (const input of Array.from(content.querySelectorAll<HTMLInputElement>('.preference-row input'))) {
         if (input.name === 'rememberPage' || input.name === 'rememberPosition' || input.name === 'autoProcessReplies' || input.name === 'autoGenerateImages'
-          || input.name === 'petLines' || input.name === 'petMotion') input.checked = settings[input.name];
+          || input.name === 'petLines' || input.name === 'petMotion' || input.name === 'hideChatImageFrame') input.checked = settings[input.name];
       }
       const delay = content.querySelector<HTMLInputElement>('[name="autoImageDelay"]');
       if (delay) delay.value = String(settings.autoImageDelay);
@@ -460,8 +460,8 @@ async function mount() {
         persist();
         return;
       }
-      if (!(input instanceof HTMLInputElement) || !['rememberPage', 'rememberPosition', 'autoProcessReplies', 'autoGenerateImages', 'petLines', 'petMotion'].includes(input.name)) return;
-      if (transfer.isApplying) { input.checked = settings[input.name as 'rememberPage' | 'rememberPosition' | 'autoProcessReplies' | 'autoGenerateImages' | 'petLines' | 'petMotion']; return; }
+      if (!(input instanceof HTMLInputElement) || !['rememberPage', 'rememberPosition', 'autoProcessReplies', 'autoGenerateImages', 'petLines', 'petMotion', 'hideChatImageFrame'].includes(input.name)) return;
+      if (transfer.isApplying) { input.checked = settings[input.name as 'rememberPage' | 'rememberPosition' | 'autoProcessReplies' | 'autoGenerateImages' | 'petLines' | 'petMotion' | 'hideChatImageFrame']; return; }
       if (input.name === 'rememberPage') {
         settings.rememberPage = input.checked;
         settings.lastPage = page;
@@ -475,6 +475,7 @@ async function mount() {
       if (input.name === 'autoGenerateImages') settings.autoGenerateImages = input.checked;
       if (input.name === 'petLines') settings.petLines = input.checked;
       if (input.name === 'petMotion') settings.petMotion = input.checked;
+      if (input.name === 'hideChatImageFrame') settings.hideChatImageFrame = input.checked;
       persist();
       showWorkflowStatus();
       content.querySelector<HTMLElement>('[data-feedback]')!.textContent = '改完就会自动存好，不用另找保存键。';

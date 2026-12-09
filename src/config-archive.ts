@@ -85,7 +85,7 @@ function preferences(value: unknown): Settings {
     if (concurrency === null) throw new Error('最大同时生图数只能填 1 到 4 的整数。');
     optional.imageConcurrency = concurrency;
   }
-  for (const name of ['petLines', 'petMotion', 'petAway'] as const) {
+  for (const name of ['petLines', 'petMotion', 'petAway', 'hideChatImageFrame'] as const) {
     const value = source[name];
     if (value === undefined) continue;
     if (typeof value !== 'boolean') throw new Error('使用偏好里有个开关的值不对。');

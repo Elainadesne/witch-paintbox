@@ -1,6 +1,13 @@
 // Release dates use Asia/Shanghai. Historical entries follow the local repository log.
 const updates = [
   {
+    date: '2026-12-09', title: '生成属性直接修改提示词重绘与正文纯图模式',
+    changes: [
+      '全屏查看器里的“生成属性”支持直接编辑当前图片的最终提示词（正面词、NAI 负面词及多角色分栏），点“按修改后的提示词重绘”即可直发重画并保留原画廊历史，不再重复叠加画师串，也支持一键“恢复原词”；顶栏同步补上“再次生图”按钮，正文楼层、四方独立前端与生图回顾页均可用。',
+      '正文配图新增纯图显示模式：在“使用偏好”可开启“正文隐藏画框和标题”，已出图的楼层实时只展示干净图片（未生图或出错时保留操作按钮）；每张画框标题栏也自带“隐藏画框”按钮，切为纯图后右上角保留半透明图标随时展开画框。',
+    ],
+  },
+  {
     date: '2026-12-02', title: '模型 API 多协议、接口手绘图标与 NAI V5 精准参考',
     changes: [
       '模型 API 的自定义接口复用 TauriTavern 的 5 种协议格式：OpenAI 兼容（/chat/completions）、OpenAI Responses（/responses）、Claude Messages（/messages）、Gemini generateContent 与 Gemini Interactions，支持模型列表拉取、流式/假流兼容及 ToolCall 结构化。在 TauriTavern 下自动走原生后端转发，普通酒馆下原生直连。',
