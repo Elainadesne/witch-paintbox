@@ -9,6 +9,7 @@ import type { Motion } from './motion.js';
 import type { Speech } from './speech.js';
 import { TIA_FILES, TW, TH, R, type Rig, type TiaTex } from './tia.js';
 import { clamp, type Box4 } from './state.js';
+import { createSifangOverlayReporter, type SifangOverlayRect, type SifangOverlayReporter } from '../sifang-host.js';
 
 const STEP = 1 / 60;
 
@@ -44,6 +45,8 @@ export class Stage {
   private running = false;
   private raf = 0;
   private timer = 0;
+  private bootTimer = 0;
+  private readonly overlay: SifangOverlayReporter;
   private prev = 0;
   private lastSim = 0;
   private budget = 0;
@@ -58,6 +61,7 @@ export class Stage {
   ready = false;
 
   constructor(private readonly p: StageParts, private readonly signal: AbortSignal) {
+    this.overlay = createSifangOverlayReporter(signal);
     this.layer = document.createElement('div');
     this.layer.className = 'pet-layer';
     this.layer.style.cssText = 'position:fixed;left:0;top:0;width:0;height:0;z-index:2147483000;pointer-events:none';
@@ -163,12 +167,22 @@ export class Stage {
     this.budget = 1000;
     this.dirty = true;
     this.raf = requestAnimationFrame(this.frame);
+    // If Chromium/Edge throttles the initial rAF inside a newly mounted iframe, paint the first frame via timeout
+    // so the canvas grows out of 0x0 and reports its real native overlay bounds immediately.
+    if (this.cw === 0 && !this.still) {
+      clearTimeout(this.bootTimer);
+      this.bootTimer = window.setTimeout(() => {
+        this.bootTimer = 0;
+        if (this.running && this.cw === 0 && !this.still) this.show(performance.now());
+      }, 150);
+    }
   }
 
   stop() {
     this.running = false;
     cancelAnimationFrame(this.raf); this.raf = 0;
     clearTimeout(this.timer); this.timer = 0;
+    clearTimeout(this.bootTimer); this.bootTimer = 0;
   }
 
   /** Something happened: the next frame now, not after a resting rate's sleep. */
@@ -244,14 +258,28 @@ export class Stage {
     const input = p.input();
     if (input) input.place(herOn && m.visible() && !p.acts.changing, boxOn && st.duck < 0.5);
     p.speech.place(dt);
-    if (this.still) { this.placeStill(herOn, boxOn); this.lastDraw = now; return; }
-    if (!this.gfx || this.lost || !this.T) return;
     const bounds = this.bounds(herOn, boxOn);
+    if (this.still) {
+      this.placeStill(herOn, boxOn);
+      this.syncOverlay(bounds ? { left: bounds.x, top: bounds.y, width: bounds.w, height: bounds.h } : null);
+      this.lastDraw = now;
+      return;
+    }
+    if (!this.gfx || this.lost || !this.T) return;
     const moved = this.fit(bounds, now);
+    this.syncOverlay(bounds && this.cw > 1 && this.ch > 1 ? { left: this.ox, top: this.oy, width: this.cw, height: this.ch } : null);
     if (!moved && !this.dirty && !this.changed(herOn)) return;
     this.dirty = false;
     this.lastDraw = now;
     this.draw(herOn, boxOn);
+  }
+
+  private syncOverlay(canvasRect: SifangOverlayRect | null) {
+    const rects: SifangOverlayRect[] = [];
+    if (canvasRect) rects.push(canvasRect);
+    const speechRect = this.p.speech.rect();
+    if (speechRect) rects.push(speechRect);
+    this.overlay.sync(rects);
   }
 
   private duckDy() { const m = this.p.m; return m.st.duck * m.fig() * 1.1; }
@@ -420,6 +448,7 @@ export class Stage {
 
   dispose() {
     this.stop();
+    this.overlay.clear();
     this.gfx?.dispose();
     this.gfx?.gl.getExtension('WEBGL_lose_context')?.loseContext();
     this.gfx = null;

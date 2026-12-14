@@ -16,6 +16,42 @@ export async function bindSifangWindowViewport(signal) {
     else
         signal.addEventListener('abort', release, { once: true });
 }
+/** Reports floating overlay bounds (desktop pet & speech bubble) directly to Sifang when supported. */
+export function createSifangOverlayReporter(signal) {
+    const host = sifangHost;
+    if (signal.aborted || !host?.capabilities.includes('native-overlay') || typeof host.ui?.overlay !== 'function') {
+        return { sync() { }, clear() { } };
+    }
+    const reportOverlay = host.ui.overlay.bind(host.ui);
+    let lastKey = '';
+    const send = (rects) => {
+        const clean = [];
+        for (const r of rects) {
+            if (!Number.isFinite(r.left) || !Number.isFinite(r.top) || !Number.isFinite(r.width) || !Number.isFinite(r.height))
+                continue;
+            const left = Math.floor(r.left);
+            const top = Math.floor(r.top);
+            const width = Math.ceil(r.left + r.width) - left;
+            const height = Math.ceil(r.top + r.height) - top;
+            if (width < 2 || height < 2)
+                continue;
+            clean.push({ left, top, width, height });
+        }
+        const key = clean.map(r => `${r.left},${r.top},${r.width},${r.height}`).join('|');
+        if (key === lastKey)
+            return;
+        lastKey = key;
+        void reportOverlay(clean.length ? { rects: clean } : null).catch(() => { });
+    };
+    const clear = () => {
+        if (!lastKey)
+            return;
+        lastKey = '';
+        void reportOverlay(null).catch(() => { });
+    };
+    signal.addEventListener('abort', clear, { once: true });
+    return { sync: send, clear };
+}
 export function requireSifangHost() {
     const host = sifangHost;
     if (!host || host.apiVersion !== 1

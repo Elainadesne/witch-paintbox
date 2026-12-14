@@ -34,6 +34,12 @@ export interface SifangMarkerRect {
   height: number;
   view?: { left: number; top: number; right: number; bottom: number };
 }
+export interface SifangOverlayRect {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
 export interface SifangMarkerEvent {
   action: 'generate' | 'open' | 'cancel';
   saveId: string;
@@ -54,6 +60,8 @@ interface SifangHost {
   ui: {
     toast(text: string, kind?: string): Promise<unknown>;
     windowViewport?(enabled: boolean): Promise<void>;
+    /** Optional (capability native-overlay). Declares non-window floating regions (e.g. desktop pet & speech bubble). */
+    overlay?(spec: { rects: ReadonlyArray<SifangOverlayRect> } | null): Promise<void>;
     imageMarkers(options: { saveId: string; node: string; expectedRaw: string; markers: SifangMarkerView[] }): Promise<unknown>;
     imageMarker(options: { saveId: string; node: string; id: string } & Pick<SifangMarkerView, 'state' | 'status' | 'blob' | 'veiled'>): Promise<unknown>;
     /** Optional (capability native-image-marker-rect). */
@@ -78,6 +86,44 @@ export async function bindSifangWindowViewport(signal: AbortSignal): Promise<voi
   const release = () => { void setViewport(false).catch(() => { /* The host also releases it when the room stops. */ }); };
   if (signal.aborted) release();
   else signal.addEventListener('abort', release, { once: true });
+}
+
+export interface SifangOverlayReporter {
+  sync(rects: ReadonlyArray<SifangOverlayRect>): void;
+  clear(): void;
+}
+
+/** Reports floating overlay bounds (desktop pet & speech bubble) directly to Sifang when supported. */
+export function createSifangOverlayReporter(signal: AbortSignal): SifangOverlayReporter {
+  const host = sifangHost;
+  if (signal.aborted || !host?.capabilities.includes('native-overlay') || typeof host.ui?.overlay !== 'function') {
+    return { sync() {}, clear() {} };
+  }
+  const reportOverlay = host.ui.overlay.bind(host.ui);
+  let lastKey = '';
+  const send = (rects: ReadonlyArray<SifangOverlayRect>) => {
+    const clean: SifangOverlayRect[] = [];
+    for (const r of rects) {
+      if (!Number.isFinite(r.left) || !Number.isFinite(r.top) || !Number.isFinite(r.width) || !Number.isFinite(r.height)) continue;
+      const left = Math.floor(r.left);
+      const top = Math.floor(r.top);
+      const width = Math.ceil(r.left + r.width) - left;
+      const height = Math.ceil(r.top + r.height) - top;
+      if (width < 2 || height < 2) continue;
+      clean.push({ left, top, width, height });
+    }
+    const key = clean.map(r => `${r.left},${r.top},${r.width},${r.height}`).join('|');
+    if (key === lastKey) return;
+    lastKey = key;
+    void reportOverlay(clean.length ? { rects: clean } : null).catch(() => { /* host room may be stopping */ });
+  };
+  const clear = () => {
+    if (!lastKey) return;
+    lastKey = '';
+    void reportOverlay(null).catch(() => { /* host room may be stopping */ });
+  };
+  signal.addEventListener('abort', clear, { once: true });
+  return { sync: send, clear };
 }
 
 export function requireSifangHost(): SifangHost {

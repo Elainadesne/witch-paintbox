@@ -54,6 +54,11 @@ export class Speech {
 
   get showing() { return this.on; }
 
+  rect(): { left: number; top: number; width: number; height: number } | null {
+    if (!this.on || this.w <= 0 || this.h <= 0 || this.x < 0 || this.y < 0) return null;
+    return { left: this.x - 4, top: this.y - 4, width: this.w + 8, height: this.h + 14 };
+  }
+
   /** Her line, unless lines are off or she said it in the last three minutes. */
   pick(line: Line): string {
     if (!this.lines) return '';
