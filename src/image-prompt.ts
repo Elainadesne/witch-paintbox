@@ -254,7 +254,12 @@ function separators(source: string): Separator[] | null {
       if (/^[ \t]*Text[ \t]*:/i.test(source.slice(index))) inTextBlock = true;
     }
     if (!weighted && quotePairs[character]) {
-      const close = source.indexOf(quotePairs[character], index + 1);
+      const targetClose = quotePairs[character];
+      let close = -1;
+      for (let scan = index + 1; scan < source.length; scan++) {
+        if (source[scan] === '\n' || source[scan] === '\r') break;
+        if (source[scan] === targetClose) { close = scan; break; }
+      }
       if (close !== -1) { index = close; continue; }
     }
     if (!weighted && character === '"') {

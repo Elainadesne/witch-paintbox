@@ -3,10 +3,12 @@ import { getCurrentRoundImages } from './current-images.js';
 import { imageHistoryPositive, onImageHistoryChanged } from './image-history.js';
 import { anchorScopes, imageChatContext, watchChatRendering } from './chat-host.js';
 import { imageProviderName, isNaturalLanguageProvider, loadImageSettings } from './image-settings.js';
+import { NAI_MODELS } from './novelai.js';
 import { generatePreparedImage } from './image-provider.js';
 import { getHostStore } from './host-storage.js';
 import { loadSharedOutfits, saveSharedOutfit, deleteSharedOutfit, onSharedOutfitsChanged, } from './shared-outfit-store.js';
 import { emitPetEvent, petEnd, petFault, petTaskId, withFault } from './pet-events.js';
+import { listCopyrightCharacters, mergeAppearanceTags, searchTags, tagCategoryLabel, verifyTagOnNai, } from './tag-lookup.js';
 function escape(value) {
     return value.replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
 }
@@ -75,6 +77,17 @@ export class AnchorConfig {
     busy = false;
     deleting = false;
     picker = null;
+    tagLookupOpen = false;
+    tagLookupQuery = '';
+    tagLookupCopyright = '';
+    tagLookupItems = [];
+    tagLookupSavedItems = [];
+    tagLookupLoading = false;
+    tagLookupStatus = '';
+    tagLookupError = false;
+    tagLookupTimer;
+    tagLookupAbort = null;
+    tagLookupVerifying = new Set();
     urls = [];
     notice = '';
     failed = false;
@@ -94,6 +107,7 @@ export class AnchorConfig {
         container.addEventListener('click', event => { void this.click(event); }, { signal });
         container.addEventListener('input', event => this.edit(event), { signal });
         container.addEventListener('change', event => this.change(event), { signal });
+        container.addEventListener('keydown', event => this.keydown(event), { signal });
         this.unsubscribe = [
             onAnchorsChanged(() => { void this.refreshAnchors(); }),
             onSharedOutfitsChanged(() => this.refreshSharedOutfits()),
@@ -111,12 +125,13 @@ export class AnchorConfig {
         this.listeners?.abort();
         this.unsubscribe.splice(0).forEach(stop => stop());
         clearTimeout(this.timer);
+        this.cancelTagLookupRequests();
         this.roundRequest++;
         this.anchorsRequest++;
         this.releaseUrls();
         this.container = null;
     }
-    destroy() { this.cancelPortrait(); this.unmount(); }
+    destroy() { this.resetTagLookup(true); this.cancelPortrait(); this.unmount(); }
     releaseUrls() {
         this.urls.splice(0).forEach(url => URL.revokeObjectURL(url));
     }
@@ -304,7 +319,8 @@ export class AnchorConfig {
           </div>
         </div>
         <label class="config-field"><span>固定外貌 · base</span><textarea rows="5" data-anchor-field="appearance" maxlength="${ANCHOR_TAG_LIMIT}" spellcheck="false">${escape(draft.appearance)}</textarea></label>
-        <div class="anchor-toolbar anchor-tag-tools"><p class="config-status">只留角色名、发色、瞳色、肤色、体型和种族这些底子特征；衣服放下面衣柜，表情动作和背景留给每一轮现写。你点选留下的 tag，插件不会私自改动。</p><button type="button" class="text-button" data-anchor-action="pick-tags">筛选外貌 tag</button></div>
+        <div class="anchor-toolbar anchor-tag-tools"><p class="config-status">只留角色名、发色、瞳色、肤色、体型和种族这些底子特征；衣服放下面衣柜，表情动作和背景留给每一轮现写。你点选留下的 tag，插件不会私自改动。</p><div class="anchor-tag-tool-actions"><button type="button" class="text-button" data-anchor-action="toggle-tag-lookup" aria-expanded="${this.tagLookupOpen}" aria-controls="anchor-tag-lookup-panel">在线查角色 Tag</button><button type="button" class="text-button" data-anchor-action="pick-tags">筛选外貌 tag</button></div></div>
+        ${this.tagLookupView()}
         ${this.pickerView()}
         ${this.sourcePrompt ? `<details class="anchor-source"><summary>查看这张图片的完整生成 tag</summary><pre>${escape(this.sourcePrompt)}</pre></details>` : ''}
         <div class="anchor-negative">
@@ -429,6 +445,277 @@ export class AnchorConfig {
       <div class="anchor-tag-list">${this.picker.map((item, index) => `<label><input type="checkbox" data-tag-index="${index}"${item.keep ? ' checked' : ''}><span>${escape(item.tag)}</span></label>`).join('')}</div>
       <div class="anchor-picker-actions"><button type="button" class="text-button" data-anchor-action="select-none">取消全选</button><button type="button" class="text-button" data-anchor-action="apply-tags">应用所选</button><button type="button" class="text-button" data-anchor-action="close-picker">收起</button></div></section>`;
     }
+    cancelTagLookupRequests() {
+        clearTimeout(this.tagLookupTimer);
+        this.tagLookupTimer = undefined;
+        this.tagLookupAbort?.abort();
+        this.tagLookupAbort = null;
+        this.tagLookupLoading = false;
+        this.tagLookupVerifying.clear();
+    }
+    resetTagLookup(close = true) {
+        this.cancelTagLookupRequests();
+        this.tagLookupCopyright = '';
+        this.tagLookupItems = [];
+        this.tagLookupSavedItems = [];
+        this.tagLookupStatus = '';
+        this.tagLookupError = false;
+        if (close) {
+            this.tagLookupOpen = false;
+            this.tagLookupQuery = '';
+        }
+    }
+    activeNaiModel() {
+        let id = 'nai-diffusion-5-full';
+        try {
+            const configured = loadImageSettings('novelai').parameters.model;
+            if (configured)
+                id = configured;
+        }
+        catch {
+            // Fall back to default NAI V5 Full when storage is unavailable.
+        }
+        const label = NAI_MODELS.find(item => item.value === id)?.label ?? id;
+        return { id, label };
+    }
+    formatTagCount(count) {
+        return count.toLocaleString('en-US');
+    }
+    tagLookupView() {
+        if (!this.tagLookupOpen)
+            return '';
+        const model = this.activeNaiModel();
+        const draftName = this.draft?.name.trim() ?? '';
+        return `<section id="anchor-tag-lookup-panel" class="anchor-lookup-panel" aria-label="在线查角色 Tag">
+      <p class="config-status">免密钥实时查询 Danbooru 与 ${escape(model.label)} 词库：直接搜中文名、英文角色名或作品名，点一下自动去重填入固定外貌。</p>
+      <div class="anchor-lookup-bar">
+        <input type="search" data-tag-lookup-query value="${escape(this.tagLookupQuery)}" maxlength="128" placeholder="搜中文或英文名，例如：女神官、明日奈、goblin_slayer" autocomplete="off">
+        <button type="button" class="secondary" data-anchor-action="run-tag-lookup"${this.tagLookupLoading ? ' disabled' : ''}>${this.tagLookupLoading ? '查询中…' : '查询'}</button>
+        <button type="button" class="text-button" data-anchor-action="lookup-draft-name"${draftName ? '' : ' hidden'}>搜「${escape(draftName)}」</button>
+        <button type="button" class="text-button" data-anchor-action="close-tag-lookup">收起</button>
+      </div>
+      <p class="config-status${this.tagLookupError ? ' is-error' : ''}" data-tag-lookup-status role="status">${escape(this.tagLookupStatus)}</p>
+      <div data-tag-lookup-results>${this.tagLookupResultsView()}</div>
+    </section>`;
+    }
+    tagLookupResultsView() {
+        const crumb = this.tagLookupCopyright
+            ? `<div class="anchor-lookup-crumb">
+          <span>作品角色列表：<code>${escape(this.tagLookupCopyright)}</code></span>
+          <div class="anchor-lookup-crumb-actions">
+            <button type="button" class="text-button" data-lookup-add-tag="${escape(this.tagLookupCopyright)}">只填作品词</button>
+            <button type="button" class="text-button" data-anchor-action="lookup-back">← 返回搜索结果</button>
+          </div>
+        </div>`
+            : '';
+        if (this.tagLookupLoading && !this.tagLookupItems.length) {
+            return `${crumb}<p class="config-status">正在查询 Danbooru 与 NAI 词库…</p>`;
+        }
+        if (!this.tagLookupItems.length) {
+            return `${crumb}<p class="config-status">${this.tagLookupQuery.trim() || this.tagLookupCopyright ? '没有找到匹配的词条，试试换个英文拼写、去掉标点，或只搜角色名/作品名。' : '输入角色中文名（如“女神官”“明日奈”）或英文作品名（如“goblin_slayer”“blue_archive”）开始查词。'}</p>`;
+        }
+        return `${crumb}<ul class="anchor-lookup-list">${this.tagLookupItems.map(item => {
+            const verifying = this.tagLookupVerifying.has(item.tag);
+            const naiBadge = item.naiCount === undefined
+                ? ''
+                : item.naiCount > 0
+                    ? `<span class="anchor-lookup-count is-nai-ok">NAI: ${this.formatTagCount(item.naiCount)}</span>`
+                    : '<span class="anchor-lookup-count is-nai-miss">NAI 未收录</span>';
+            const danbooruBadge = item.danbooruCount !== undefined
+                ? `<span class="anchor-lookup-count">Danbooru: ${this.formatTagCount(item.danbooruCount)}</span>`
+                : '';
+            const actions = item.category === 'character' && item.copyrightTag
+                ? `<button type="button" class="text-button anchor-lookup-primary" data-lookup-add-pair="${escape(item.tag)}" data-lookup-copyright="${escape(item.copyrightTag)}">填入角色+作品</button>
+           <button type="button" class="text-button" data-lookup-add-tag="${escape(item.tag)}">只填此词</button>`
+                : item.category === 'copyright'
+                    ? `<button type="button" class="text-button anchor-lookup-primary" data-lookup-copyright-list="${escape(item.tag)}">查全员角色</button>
+             <button type="button" class="text-button" data-lookup-add-tag="${escape(item.tag)}">填入此词</button>`
+                    : `<button type="button" class="text-button anchor-lookup-primary" data-lookup-add-tag="${escape(item.tag)}">填入外貌</button>`;
+            const verifyButton = item.naiCount === undefined
+                ? `<button type="button" class="text-button" data-lookup-verify-nai="${escape(item.tag)}"${verifying ? ' disabled' : ''}>${verifying ? '验真中…' : '验 NAI'}</button>`
+                : '';
+            return `<li class="anchor-lookup-item">
+        <div class="anchor-lookup-main">
+          <div class="anchor-lookup-head">
+            <span class="anchor-lookup-badge is-${item.category}">${escape(tagCategoryLabel(item.category))}</span>
+            <code class="anchor-lookup-tag">${escape(item.tag)}</code>
+          </div>
+          <div class="anchor-lookup-meta">
+            ${item.matchedAlias ? `<span class="anchor-lookup-alias">命中：${escape(item.matchedAlias)}</span>` : ''}
+            ${naiBadge}${danbooruBadge}
+          </div>
+        </div>
+        <div class="anchor-lookup-actions">${actions}${verifyButton}</div>
+      </li>`;
+        }).join('')}</ul>`;
+    }
+    updateTagLookupView() {
+        const status = this.container?.querySelector('[data-tag-lookup-status]');
+        if (status) {
+            status.textContent = this.tagLookupStatus;
+            status.classList.toggle('is-error', this.tagLookupError);
+        }
+        const results = this.container?.querySelector('[data-tag-lookup-results]');
+        if (results)
+            results.innerHTML = this.tagLookupResultsView();
+        const run = this.container?.querySelector('[data-anchor-action="run-tag-lookup"]');
+        if (run) {
+            run.disabled = this.busy || this.tagLookupLoading;
+            run.textContent = this.tagLookupLoading ? '查询中…' : '查询';
+        }
+    }
+    async runTagLookup(explicitQuery) {
+        if (!this.draft || !this.tagLookupOpen)
+            return;
+        if (explicitQuery !== undefined) {
+            this.tagLookupQuery = explicitQuery;
+            const input = this.container?.querySelector('[data-tag-lookup-query]');
+            if (input)
+                input.value = explicitQuery;
+        }
+        const query = this.tagLookupQuery.trim();
+        clearTimeout(this.tagLookupTimer);
+        this.tagLookupTimer = undefined;
+        if (!query) {
+            this.tagLookupStatus = '先输入角色中文名、英文名或作品名再查。';
+            this.tagLookupError = true;
+            this.updateTagLookupView();
+            return;
+        }
+        this.tagLookupAbort?.abort();
+        const controller = new AbortController();
+        this.tagLookupAbort = controller;
+        const model = this.activeNaiModel();
+        this.tagLookupCopyright = '';
+        this.tagLookupLoading = true;
+        this.tagLookupError = false;
+        this.tagLookupStatus = `正在查询「${query}」…`;
+        this.updateTagLookupView();
+        try {
+            const result = await searchTags(query, model.id, controller.signal);
+            if (controller.signal.aborted || this.tagLookupAbort !== controller || !this.draft)
+                return;
+            this.tagLookupItems = result.items;
+            this.tagLookupSavedItems = result.items;
+            this.tagLookupLoading = false;
+            this.tagLookupError = !result.items.length && result.warnings.length > 0;
+            const summary = result.items.length ? `找到 ${result.items.length} 条结果（对照 ${model.label}）。` : `没查到与「${query}」匹配的词条。`;
+            this.tagLookupStatus = result.warnings.length ? `${result.warnings.join(' ')} ${summary}` : summary;
+            this.updateTagLookupView();
+        }
+        catch (error) {
+            if (controller.signal.aborted || this.tagLookupAbort !== controller || !this.draft)
+                return;
+            this.tagLookupLoading = false;
+            this.tagLookupError = true;
+            this.tagLookupStatus = error instanceof Error ? `查词失败：${error.message}` : '查词失败，请检查网络连接后再试。';
+            this.updateTagLookupView();
+        }
+    }
+    async browseCopyrightCharacters(copyrightTag) {
+        if (!this.draft || !this.tagLookupOpen)
+            return;
+        clearTimeout(this.tagLookupTimer);
+        this.tagLookupTimer = undefined;
+        this.tagLookupAbort?.abort();
+        const controller = new AbortController();
+        this.tagLookupAbort = controller;
+        if (!this.tagLookupCopyright)
+            this.tagLookupSavedItems = this.tagLookupItems;
+        const model = this.activeNaiModel();
+        this.tagLookupCopyright = copyrightTag;
+        this.tagLookupItems = [];
+        this.tagLookupLoading = true;
+        this.tagLookupError = false;
+        this.tagLookupStatus = `正在拉取 ${copyrightTag} 的热门角色…`;
+        this.updateTagLookupView();
+        try {
+            const result = await listCopyrightCharacters(copyrightTag, model.id, controller.signal);
+            if (controller.signal.aborted || this.tagLookupAbort !== controller || !this.draft)
+                return;
+            this.tagLookupItems = result.items;
+            this.tagLookupLoading = false;
+            this.tagLookupError = !result.items.length && result.warnings.length > 0;
+            const summary = result.items.length
+                ? `列出 ${result.items.length} 位 ${copyrightTag} 热门角色（前 5 位已验 ${model.label} 热度）。`
+                : `没查到 ${copyrightTag} 下的角色词条。`;
+            this.tagLookupStatus = result.warnings.length ? `${result.warnings.join(' ')} ${summary}` : summary;
+            this.updateTagLookupView();
+        }
+        catch (error) {
+            if (controller.signal.aborted || this.tagLookupAbort !== controller || !this.draft)
+                return;
+            this.tagLookupLoading = false;
+            this.tagLookupError = true;
+            this.tagLookupStatus = error instanceof Error ? `拉取角色列表失败：${error.message}` : '拉取角色列表失败，稍后再试。';
+            this.updateTagLookupView();
+        }
+    }
+    async verifyLookupItemOnNai(tag) {
+        if (!this.draft || !this.tagLookupOpen || this.tagLookupVerifying.has(tag))
+            return;
+        const model = this.activeNaiModel();
+        this.tagLookupVerifying.add(tag);
+        this.updateTagLookupView();
+        try {
+            const count = await verifyTagOnNai(tag, model.id);
+            if (!this.container || !this.draft || !this.tagLookupOpen)
+                return;
+            if (count === null) {
+                this.tagLookupError = true;
+                this.tagLookupStatus = `暂时连不上 NAI，没法验真 ${tag}。`;
+            }
+            else {
+                for (const list of [this.tagLookupItems, this.tagLookupSavedItems]) {
+                    const hit = list.find(item => item.tag === tag);
+                    if (hit) {
+                        hit.naiCount = count;
+                        if (count > 0 && !hit.sources.includes('nai'))
+                            hit.sources.push('nai');
+                    }
+                }
+                this.tagLookupError = false;
+                this.tagLookupStatus = count > 0
+                    ? `已验真 ${tag}：${model.label} 收录 ${this.formatTagCount(count)} 帖。`
+                    : `已验真 ${tag}：${model.label} 词库未收录该词，建议换别名或补写特征词。`;
+            }
+        }
+        finally {
+            this.tagLookupVerifying.delete(tag);
+            this.updateTagLookupView();
+        }
+    }
+    appendLookupTags(tags) {
+        if (!this.draft)
+            return;
+        const merged = mergeAppearanceTags(this.draft.appearance, tags);
+        if (!merged.added.length) {
+            this.tagLookupError = false;
+            this.tagLookupStatus = `「${tags.join(', ')}」已经在外貌 tag 里了，没有重复写入。`;
+            this.updateTagLookupView();
+            return;
+        }
+        this.cancelPortrait('刚改了外貌 tag，这次生成已经停下了。');
+        this.draft.appearance = merged.text;
+        this.picker = null;
+        this.container?.querySelector('.anchor-tag-picker')?.remove();
+        const field = this.container?.querySelector('[data-anchor-field="appearance"]');
+        if (field)
+            field.value = merged.text;
+        this.markDirty();
+        this.tagLookupError = false;
+        this.tagLookupStatus = `已填入固定外貌：${merged.added.join(', ')}`;
+        this.updateTagLookupView();
+    }
+    keydown(event) {
+        const target = event.target;
+        if (event.key !== 'Enter' || event.isComposing || this.busy)
+            return;
+        if (target instanceof HTMLInputElement && target.hasAttribute('data-tag-lookup-query')) {
+            event.preventDefault();
+            void this.runTagLookup();
+        }
+    }
     markDirty() {
         this.dirty = true;
         this.deleting = false;
@@ -459,6 +746,23 @@ export class AnchorConfig {
         }
         if (!this.draft)
             return;
+        if (field.hasAttribute('data-tag-lookup-query')) {
+            this.tagLookupQuery = field.value;
+            clearTimeout(this.tagLookupTimer);
+            const trimmed = field.value.trim();
+            if (!trimmed) {
+                this.cancelTagLookupRequests();
+                this.tagLookupCopyright = '';
+                this.tagLookupItems = [];
+                this.tagLookupSavedItems = [];
+                this.tagLookupStatus = '';
+                this.tagLookupError = false;
+                this.updateTagLookupView();
+                return;
+            }
+            this.tagLookupTimer = setTimeout(() => { void this.runTagLookup(); }, 350);
+            return;
+        }
         if (field.hasAttribute('data-shared-outfit-search')) {
             this.sharedPickerSearch = field.value;
             this.updateSharedOutfitChoices();
@@ -496,6 +800,14 @@ export class AnchorConfig {
             if (key !== 'name' && this.draft[key] !== field.value)
                 this.cancelPortrait('刚改了角色设定，这次生成已经停下了。');
             this.draft[key] = field.value;
+            if (key === 'name') {
+                const quick = this.container?.querySelector('[data-anchor-action="lookup-draft-name"]');
+                const trimmed = field.value.trim();
+                if (quick) {
+                    quick.hidden = !trimmed;
+                    quick.textContent = `搜「${trimmed}」`;
+                }
+            }
             if (key === 'appearance') {
                 this.picker = null;
                 this.container?.querySelector('.anchor-tag-picker')?.remove();
@@ -575,6 +887,7 @@ export class AnchorConfig {
         this.dirty = !anchor;
         this.deleting = false;
         this.picker = null;
+        this.resetTagLookup(true);
         this.tab = 'anchors';
         this.notice = '';
         this.failed = false;
@@ -652,6 +965,7 @@ export class AnchorConfig {
                 this.draft = null;
                 this.sourcePrompt = '';
                 this.picker = null;
+                this.resetTagLookup(true);
                 this.dirty = false;
                 this.deleting = false;
                 this.message(remove ? '这个角色和她的衣服已经删掉了。' : getHostStore() ? '角色和衣服已经存进 TT 扩展数据。' : '角色和衣服已经存在这台浏览器里。');
@@ -831,6 +1145,23 @@ export class AnchorConfig {
             }
             return;
         }
+        if (button.dataset.lookupAddPair) {
+            const copyright = button.dataset.lookupCopyright;
+            this.appendLookupTags(copyright ? [button.dataset.lookupAddPair, copyright] : [button.dataset.lookupAddPair]);
+            return;
+        }
+        if (button.dataset.lookupAddTag) {
+            this.appendLookupTags([button.dataset.lookupAddTag]);
+            return;
+        }
+        if (button.dataset.lookupCopyrightList) {
+            await this.browseCopyrightCharacters(button.dataset.lookupCopyrightList);
+            return;
+        }
+        if (button.dataset.lookupVerifyNai) {
+            await this.verifyLookupItemOnNai(button.dataset.lookupVerifyNai);
+            return;
+        }
         switch (button.dataset.anchorAction) {
             case 'refresh':
                 await this.refreshRound();
@@ -874,6 +1205,7 @@ export class AnchorConfig {
                 if (this.dirty && !window.confirm('刚改的内容还没保存，真要丢掉吗？'))
                     return;
                 this.cancelPortrait();
+                this.resetTagLookup(true);
                 this.draft = null;
                 this.picker = null;
                 this.dirty = false;
@@ -948,6 +1280,36 @@ export class AnchorConfig {
                 this.render();
                 break;
             }
+            case 'toggle-tag-lookup':
+                this.tagLookupOpen = !this.tagLookupOpen;
+                if (!this.tagLookupOpen)
+                    this.cancelTagLookupRequests();
+                this.render();
+                this.container?.querySelector(this.tagLookupOpen ? '[data-tag-lookup-query]' : '[data-anchor-action="toggle-tag-lookup"]')?.focus({ preventScroll: true });
+                break;
+            case 'close-tag-lookup':
+                this.tagLookupOpen = false;
+                this.cancelTagLookupRequests();
+                this.render();
+                this.container?.querySelector('[data-anchor-action="toggle-tag-lookup"]')?.focus({ preventScroll: true });
+                break;
+            case 'run-tag-lookup':
+                await this.runTagLookup();
+                break;
+            case 'lookup-draft-name': {
+                const name = this.draft?.name.trim();
+                if (name)
+                    await this.runTagLookup(name);
+                break;
+            }
+            case 'lookup-back':
+                this.cancelTagLookupRequests();
+                this.tagLookupCopyright = '';
+                this.tagLookupItems = this.tagLookupSavedItems;
+                this.tagLookupError = false;
+                this.tagLookupStatus = this.tagLookupItems.length ? `已返回「${this.tagLookupQuery.trim()}」的搜索结果。` : '';
+                this.updateTagLookupView();
+                break;
             case 'pick-tags': {
                 if (!this.draft)
                     return;
