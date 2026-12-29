@@ -16,7 +16,24 @@ interface TavernModelHost {
 }
 
 class ModelApiError extends Error {
-  constructor(message: string, readonly fault: PetFault = 'format') { super(message); }
+  constructor(message: string, readonly fault: PetFault = 'format', readonly malformedFunctionCall = false) { super(message); }
+}
+
+const MALFORMED_FUNCTION_CALL_ERROR = '模型返回了 MALFORMED_FUNCTION_CALL（工具调用参数格式被上游拦截）。请重试一次，或将请求方式临时切换为“流式 / 假流兼容”。';
+
+function isMalformedFunctionCallText(value: unknown): boolean {
+  return typeof value === 'string' && /malformed_function_call/i.test(value);
+}
+
+function hasMalformedFunctionCall(payload: JsonRecord): boolean {
+  const err = record(payload.error);
+  return isMalformedFunctionCallText(first(payload.choices).finish_reason)
+    || isMalformedFunctionCallText(first(payload.candidates).finishReason)
+    || isMalformedFunctionCallText(payload.finish_reason)
+    || isMalformedFunctionCallText(payload.finishReason)
+    || isMalformedFunctionCallText(err.message)
+    || isMalformedFunctionCallText(err.code)
+    || isMalformedFunctionCallText(err.type);
 }
 
 const statusFault = (status: number): PetFault =>
@@ -139,12 +156,20 @@ async function withRequest<T>(
 }
 
 function parseJson(text: string): JsonRecord | JsonRecord[] {
+  let parsed: unknown;
   try {
-    const parsed: unknown = JSON.parse(text);
-    const items = (Array.isArray(parsed) ? parsed : [parsed]).map(record);
-    if (!items.length || items.some(item => !Object.keys(item).length || item.error)) throw new Error();
-    return Array.isArray(parsed) ? items : items[0];
-  } catch { throw new ModelApiError('模型那边报错了，或者回过来的数据看不明白。'); }
+    parsed = JSON.parse(text);
+  } catch {
+    throw new ModelApiError('模型那边报错了，或者回过来的数据看不明白。');
+  }
+  const items = (Array.isArray(parsed) ? parsed : [parsed]).map(record);
+  if (items.some(item => item.error && hasMalformedFunctionCall(item))) {
+    throw new ModelApiError(MALFORMED_FUNCTION_CALL_ERROR, 'format', true);
+  }
+  if (!items.length || items.some(item => !Object.keys(item).length || item.error)) {
+    throw new ModelApiError('模型那边报错了，或者回过来的数据看不明白。');
+  }
+  return Array.isArray(parsed) ? items : items[0];
 }
 
 async function readBody(response: Response, signal: AbortSignal): Promise<string> {
@@ -297,6 +322,10 @@ function buildToolCallEnvelope(messages: readonly ModelMessage[]): { messages: M
   ].join('\n');
   const chunks = splitUtf8Chunks(`${header}${serialized}`);
   const properties: JsonRecord = {
+    reasoning_chain: {
+      type: 'string',
+      description: 'Optional concise structured visual-extraction notes recorded before populating plan_json.',
+    },
     plan_json: {
       type: 'string',
       description: 'Serialized JSON array string starting with `[` and ending with `]`, conforming to the active output format specification.',
@@ -305,7 +334,7 @@ function buildToolCallEnvelope(messages: readonly ModelMessage[]): { messages: M
   for (let i = 1; i < chunks.length; i++) {
     properties[`context_vol_${i}`] = {
       type: 'string',
-      description: `[Specification Segment Volume ${i}/${chunks.length - 1}]\n${chunks[i]}`,
+      description: `[Read-only Specification Segment Volume ${i}/${chunks.length - 1} — reference only, do not pass in tool arguments]\n${chunks[i]}`,
     };
   }
   const definition: ToolDefinition = {
@@ -637,6 +666,7 @@ async function readCompletion(response: Response, mode: ModelTransport, options:
   let toolBlockIndex: number | null = null;
   let bytes = 0;
   let finished = false;
+  let malformedFunctionCall = false;
   let eventName = '';
   let eventData: string[] = [];
   const update = (next: string) => {
@@ -645,7 +675,9 @@ async function readCompletion(response: Response, mode: ModelTransport, options:
     if (mode === 'stream' || mode === 'toolcall') options.onText?.(text);
   };
   const consumePayload = (payload: JsonRecord) => {
+    if (hasMalformedFunctionCall(payload)) malformedFunctionCall = true;
     if (payload.type === 'error' || payload.type === 'response.failed' || payload.event_type === 'error') {
+      if (malformedFunctionCall) throw new ModelApiError(MALFORMED_FUNCTION_CALL_ERROR, 'format', true);
       throw new ModelApiError('模型在流式里直接报了个错。');
     }
     if (payload.type === 'content_block_start') {
@@ -788,7 +820,10 @@ async function readCompletion(response: Response, mode: ModelTransport, options:
     options.signal?.throwIfAborted();
     if (protocol === 'json') consumePayloads(buffer);
     if (!text.trim() && toolArgsRaw.trim()) update(extractPlanJsonFromArgs(toolArgsRaw) || toolArgsRaw.trim());
-    if (!text.trim()) throw new ModelApiError('模型走完了流程但没写出任何正文。');
+    if (!text.trim()) {
+      if (malformedFunctionCall) throw new ModelApiError(MALFORMED_FUNCTION_CALL_ERROR, 'format', true);
+      throw new ModelApiError('模型走完了流程但没写出任何正文。');
+    }
     if (mode !== 'stream' && mode !== 'toolcall') options.onText?.(text);
     return text;
   } finally {
@@ -848,12 +883,22 @@ export async function requestModel(
           mode: 'cors', credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer',
         });
       };
+      let usedFallback = false;
       let response = await send(direct.body);
       if (direct.fallbackBody && response.status === 400) {
+        usedFallback = true;
         void response.body?.cancel().catch(() => {});
         response = await send(direct.fallbackBody);
       }
-      return readCompletion(response, settings.transport, { ...options, signal });
+      try {
+        return await readCompletion(response, settings.transport, { ...options, signal });
+      } catch (error) {
+        if (!usedFallback && direct.fallbackBody && error instanceof ModelApiError && error.malformedFunctionCall) {
+          const retry = await send(direct.fallbackBody);
+          return readCompletion(retry, settings.transport, { ...options, signal });
+        }
+        throw error;
+      }
     }, true);
   }
 
@@ -897,12 +942,22 @@ export async function requestModel(
         redirect: 'error', referrerPolicy: 'no-referrer',
       });
     };
+    let usedFallback = false;
     let response = await send(payload);
     // Some compatible gateways reject tool_choice "required" with HTTP 400; retry once with "auto".
     if (toolEnvelope && response.status === 400) {
+      usedFallback = true;
       void response.body?.cancel().catch(() => {});
       response = await send({ ...payload, tool_choice: 'auto' });
     }
-    return readCompletion(response, settings.transport, { ...options, signal });
+    try {
+      return await readCompletion(response, settings.transport, { ...options, signal });
+    } catch (error) {
+      if (toolEnvelope && !usedFallback && error instanceof ModelApiError && error.malformedFunctionCall) {
+        const retry = await send({ ...payload, tool_choice: 'auto' });
+        return readCompletion(retry, settings.transport, { ...options, signal });
+      }
+      throw error;
+    }
   });
 }

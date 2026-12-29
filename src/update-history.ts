@@ -1,6 +1,13 @@
 // Release dates use Asia/Shanghai. Historical entries follow the local repository log.
 const updates = [
   {
+    date: '2026-12-29', title: '修复 Gemini ToolCall 模式下的 MALFORMED_FUNCTION_CALL 问题',
+    changes: [
+      '为 emit_witch_paintbox_plan 工具声明补齐可选的 reasoning_chain 参数，解决部分预设要求先写 reasoning_chain 再写 plan_json 时与工具 Schema 冲突的问题；同时将超长分卷 context_vol_N 明确标为只读参考，避免模型误将推理文本填入分卷参数。',
+      '新增对 Gemini / Vertex 上游 MALFORMED_FUNCTION_CALL 结束原因与错误的识别：在强制 tool_choice（required / ANY）触发格式拦截时自动降级为 auto / AUTO 重试一次，仍失败时给出明确排查提示。',
+    ],
+  },
+  {
     date: '2026-12-16', title: '角色锚定新增 NAI / Danbooru 双源在线查词',
     changes: [
       '标签锚定编辑页的“固定外貌 · base”下方新增“在线查角色 Tag”免密钥查词面板：支持直接输入中文角色名（经 Danbooru 别名命中）、英文角色名或作品名，并对照当前所选 NAI 模型实时验真词库收录热度（显示 NAI 帖数或未收录提醒）。',

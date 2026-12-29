@@ -202,3 +202,71 @@ test('model settings validate apiFormat with backward-compatible default and vie
   assert.match(imageHtml, /data-advanced-tab="precise"/);
   assert.match(imageHtml, /data-precise-host/);
 });
+
+test('ToolCall schema declares optional reasoning_chain and retries once on MALFORMED_FUNCTION_CALL', async t => {
+  const prevTauri = globalThis.__TAURI_RUNNING__;
+  const prevTT = globalThis.__TAURITAVERN__;
+  const prevST = globalThis.SillyTavern;
+  delete globalThis.__TAURI_RUNNING__;
+  delete globalThis.__TAURITAVERN__;
+  globalThis.SillyTavern = { getContext: () => ({ getRequestHeaders: () => ({ 'X-CSRF-Token': 'st' }) }) };
+  t.after(() => {
+    if (prevTauri !== undefined) globalThis.__TAURI_RUNNING__ = prevTauri;
+    if (prevTT !== undefined) globalThis.__TAURITAVERN__ = prevTT;
+    if (prevST === undefined) delete globalThis.SillyTavern; else globalThis.SillyTavern = prevST;
+  });
+
+  // 1. OpenAI-compatible path: schema includes optional reasoning_chain + read-only context_vol_1, and retries MALFORMED_FUNCTION_CALL with tool_choice="auto"
+  const compatCalls = [];
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    const body = options?.body ? JSON.parse(options.body) : undefined;
+    compatCalls.push({ url: String(url), body });
+    if (String(url).includes(':streamGenerateContent')) {
+      if (body.toolConfig?.functionCallingConfig?.mode === 'ANY') {
+        return sseResponse([
+          'data: {"candidates":[{"finishReason":"MALFORMED_FUNCTION_CALL"}]}\n\n',
+        ]);
+      }
+      return sseResponse([
+        'data: {"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"name":"emit_witch_paintbox_plan","args":{"reasoning_chain":"P001｜人数:1女","plan_json":"[{\\"at\\":\\"P001\\"}]"}}}]}}]}\n\n',
+      ]);
+    }
+    if (body.tool_choice === 'required') {
+      return sseResponse([
+        'data: {"choices":[{"delta":{},"finish_reason":"MALFORMED_FUNCTION_CALL","index":0}]}\n\n',
+        'data: [DONE]\n\n',
+      ]);
+    }
+    return sseResponse([
+      'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\\"reasoning_chain\\":\\"P001｜人数:1女\\",\\"plan_json\\":\\"[{\\\\\\"at\\\\\\":\\\\\\"P001\\\\\\"}]\\"}"}}]},"finish_reason":null,"index":0}]}\n\n',
+      'data: {"choices":[{"delta":{},"finish_reason":"tool_calls","index":0}]}\n\n',
+      'data: [DONE]\n\n',
+    ]);
+  });
+
+  const bigMessages = [
+    { role: 'system', content: 'A'.repeat(30_000) },
+    { role: 'user', content: 'Scene one' },
+  ];
+  const rCompat = await requestModel(makeSettings({ apiFormat: 'openai_compat', transport: 'toolcall' }), bigMessages);
+  assert.equal(rCompat, '[{"at":"P001"}]');
+  assert.equal(compatCalls.length, 2);
+  assert.equal(compatCalls[0].body.tool_choice, 'required');
+  assert.equal(compatCalls[1].body.tool_choice, 'auto');
+  const params = compatCalls[0].body.tools[0].function.parameters;
+  assert.deepEqual(params.required, ['plan_json']);
+  assert.equal(params.properties.reasoning_chain.type, 'string');
+  assert.match(params.properties.context_vol_1.description, /do not pass in tool arguments/i);
+
+  // 2. Direct Gemini generateContent path retries mode="ANY" -> mode="AUTO" on MALFORMED_FUNCTION_CALL
+  const rGemini = await requestModel(makeSettings({
+    apiFormat: 'gemini_generate_content',
+    url: 'https://relay.invalid',
+    model: 'vertex/gemini-4-carbon',
+    transport: 'toolcall',
+  }), sampleMessages);
+  assert.equal(rGemini, '[{"at":"P001"}]');
+  assert.equal(compatCalls.length, 4);
+  assert.equal(compatCalls[2].body.toolConfig.functionCallingConfig.mode, 'ANY');
+  assert.equal(compatCalls[3].body.toolConfig.functionCallingConfig.mode, 'AUTO');
+});
